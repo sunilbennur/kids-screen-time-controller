@@ -1,4 +1,4 @@
-Kids Screen Time Controller v2.1 portable preview
+Kids Screen Time Controller v2.1.1 portable preview
 =====================================
 Read README.md for installation, update, testing and rollback instructions.
 
@@ -44,6 +44,8 @@ kids d                        kids dashboard start
 kids d x                      kids dashboard stop
 kids t                        kids tray
 kids b start                  kids bridge start
+kids b s                      kids bridge status
+kids diag                     kids doctor
 kids b x                      kids bridge stop
 kids ?                        kids help
 
@@ -51,3 +53,6 @@ All short and full commands are equivalent. See README.md or kids help for
 details, including no-switch variants and mixed short/full subcommands.
 See README.md before enabling remote access or website allowlisting.
 Test on your Windows PC before relying on preview behavior.
+
+If bridge startup fails, run kids diag, then kids b start. Inspect
+%LOCALAPPDATA%\KidsScreenTime\bridge.log and worker-bridge.log.

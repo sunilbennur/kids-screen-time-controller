@@ -3,11 +3,11 @@ import base64
 import datetime as dt
 import hmac
 import html
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import secrets
 import threading
 from urllib.parse import parse_qs
-from core import Controller, ControlError, DASHBOARD_PORT, VERSION, config, verify_secret, log
+from core import Controller, ControlError, DASHBOARD_PORT, VERSION, config, verify_secret, log, ExclusiveLoopbackServer
 
 control = Controller()
 csrf = secrets.token_urlsafe(32)
@@ -95,9 +95,10 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     try:
         if not control.settings()["dashboard_hash"]: raise ControlError("Configure dashboard passphrase first")
-        with ThreadingHTTPServer(("127.0.0.1",DASHBOARD_PORT), Handler) as server:
-            server.token=config()["token"]
-            server.serve_forever()
+        with control.store.lock(timeout=.5, name="dashboard-instance.lock"):
+            with ExclusiveLoopbackServer(("127.0.0.1",DASHBOARD_PORT), Handler) as server:
+                server.token=config()["token"]
+                server.serve_forever()
     except (OSError,ControlError) as exc: log(f"Dashboard: {exc}"); return 1
     return 0
 if __name__=="__main__": raise SystemExit(main())

@@ -26,7 +26,7 @@ def main():
             if expected and expected not in result.stdout:
                 raise RuntimeError(f"{args}: missing expected output {expected!r}")
             return result.stdout
-        run("--version", expected="2.1.0")
+        run("--version", expected="2.1.1")
         run("--self-test", expected="Portable self-test passed")
         run("help", expected="kids hibernate")
         run("setup", expected="Portable configuration ready")
@@ -43,8 +43,16 @@ def main():
                 return json.load(response)
         # First process launches and exits; a fresh process must still reach the detached bridge.
         try:
+            # Exercise the exact double-click console command path, not only argv.
+            run(input_text="kids b start\nkids status\nexit\n", expected="Background monitor running")
+            run("b", "s", expected="READY: Bridge connected")
+            # A second worker must exit instead of stealing the same TCP port.
+            duplicate = subprocess.run([str(exe), "--worker", "bridge"], cwd=temp, env=env,
+                capture_output=True, timeout=30)
+            if duplicate.returncode == 0:
+                raise RuntimeError("Duplicate worker unexpectedly succeeded")
+            assert health()["version"].startswith("2.1.1")
             run("b", "start", expected="Background monitor running")
-            assert health()["version"].startswith("2.1.0")
             run("status", expected="Timer INACTIVE")
         finally:
             try:
@@ -60,7 +68,7 @@ def main():
                         break
             except (OSError, urllib.error.URLError):
                 pass
-        print("Windows executable smoke test passed (version, resources, setup, console, aliases and detached bridge).")
+        print("Windows executable smoke test passed (version, resources, setup, console, aliases, detached bridge and duplicate worker rejection).")
 
 if __name__ == "__main__":
     main()

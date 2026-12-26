@@ -1,11 +1,12 @@
 """Authenticated loopback Chrome bridge and background warning coordinator."""
 import hmac
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from http.server import BaseHTTPRequestHandler
 import json
 import math
+import os
 import threading
 import time
-from core import Controller, ControlError, PORT, VERSION, config, launch, log, STATE_DIR, json_read
+from core import Controller, ControlError, PORT, VERSION, config, launch, log, STATE_DIR, json_read, ExclusiveLoopbackServer
 
 control = Controller()
 
@@ -102,13 +103,22 @@ class Handler(BaseHTTPRequestHandler):
 def main():
     stop = threading.Event()
     try:
-        with ThreadingHTTPServer(("127.0.0.1", PORT), Handler) as server:
-            server.token = config()["token"]
-            threading.Thread(target=monitor, args=(stop,), daemon=True).start()
-            log("Bridge started " + VERSION)
-            server.serve_forever()
+        # Lifetime lock shared by script and portable modes. Winsock exclusive
+        # binding additionally protects against listeners outside our state folder.
+        with control.store.lock(timeout=.5, name="bridge-instance.lock"):
+            # Read config and initialize authentication before opening the listener.
+            token = config()["token"]
+            with ExclusiveLoopbackServer(("127.0.0.1", PORT), Handler, bind_and_activate=False) as server:
+                server.token = token
+                server.server_bind()
+                server.server_activate()
+                threading.Thread(target=monitor, args=(stop,), daemon=True).start()
+                log(f"Bridge ready on 127.0.0.1:{PORT}, PID {os.getpid()}, version {VERSION}")
+                server.serve_forever()
     except (OSError, ControlError) as exc:
-        log(str(exc))
+        detail = f"Bridge startup failed on 127.0.0.1:{PORT}: {type(exc).__name__}: {exc}"
+        log(detail)
+        print(detail, flush=True)
         return 1
     finally:
         stop.set()
