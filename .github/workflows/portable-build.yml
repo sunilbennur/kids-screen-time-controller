@@ -1,0 +1,75 @@
+name: Windows portable build
+
+on:
+  pull_request:
+    paths:
+      - '**.py'
+      - '**.ps1'
+      - 'extension/**'
+      - 'requirements-build.txt'
+      - '.github/workflows/portable-build.yml'
+  push:
+    branches: [main, feature/portable-executable]
+    tags: ['v2.1.*']
+    paths:
+      - '**.py'
+      - '**.ps1'
+      - 'extension/**'
+      - 'requirements-build.txt'
+      - '.github/workflows/portable-build.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - name: Checkout sources
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          persist-credentials: false
+      - name: Install Python
+        uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: '3.12'
+          architecture: x64
+      - name: Build and smoke-test Windows executable
+        shell: pwsh
+        run: ./build-portable.ps1
+      - name: Upload portable executable and checksum
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: kids-portable-windows-x64
+          path: |
+            dist/kids.exe
+            dist/kids.exe.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+  # Only an explicit release tag can publish a binary, never a PR.
+  release:
+    if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v2.1.')
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - name: Download tested executable
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: kids-portable-windows-x64
+          path: release
+      - name: Verify checksum and publish draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.ref_name }}
+        shell: bash
+        run: |
+          cd release
+          sha256sum -c kids.exe.sha256
+          gh release create "$RELEASE_TAG" kids.exe kids.exe.sha256 --verify-tag --draft --title "Kids Screen Time Controller $RELEASE_TAG Portable" --notes "Portable Windows x64 build. Review the Windows acceptance checklist before publishing."

@@ -30,3 +30,9 @@ warning-*.json
 .DS_Store
 Thumbs.db
 Desktop.ini
+
+# Portable build artifacts
+/build/
+*.spec
+*.exe
+*.exe.sha256

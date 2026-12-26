@@ -4,7 +4,7 @@ import subprocess
 import sys
 import time
 import tkinter as tk
-from core import Store, STATE_DIR, write_json, log
+from core import Store, STATE_DIR, write_json, log, powershell_path, external_program_environment
 
 MESSAGES = {
     "five": ("SCREEN TIME REMINDER", "Screen time is ending soon.", "#B66A10"),
@@ -31,11 +31,12 @@ def speak(language, kind):
         code += f"if($v){{$s.SelectVoice($v.VoiceInfo.Name);$s.Speak('{msg}')}}else{{$s.Speak('{fallback}')}}"
     else:
         code += f"$v=$s.GetInstalledVoices() | Where-Object {{$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*'}} | Select-Object -First 1; if($v){{$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Speak('{msg}')"
-    return subprocess.Popen(["powershell.exe","-NoProfile","-EncodedCommand",base64.b64encode(code.encode("utf-16le")).decode()],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
+    with external_program_environment() as env:
+        return subprocess.Popen([powershell_path(),"-NoProfile","-EncodedCommand",base64.b64encode(code.encode("utf-16le")).decode()],
+            env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
-def main():
-    session, deadline, kind, until, voice = sys.argv[1:]
+def main(argv=None):
+    session, deadline, kind, until, voice = sys.argv[1:] if argv is None else argv
     deadline, until = float(deadline), float(until)
     title, message, color = MESSAGES[kind]
     store = Store()

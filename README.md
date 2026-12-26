@@ -1,10 +1,10 @@
 # Kids Screen Time Controller
 
-**v2.0.0 preview** · Windows 11 · Chrome · Python 3.10+ · PowerShell
+**v2.1.0 portable preview** · Windows 11 · Chrome · Python 3.10+ · PowerShell
 
 A local-first screen-time helper for parents. Select a YouTube video, start a timer, and optionally limit video switching. The computer locks and hibernates when the timer expires. The Unhook extension complements this tool by hiding distracting recommendations.
 
-> **Preview, not a production release.** The v2 preview has been merged into [main](https://github.com/sunilbennur/kids-screen-time-controller/tree/main). Complete the Windows acceptance checklist before relying on it. This is a supervised-use convenience tool, not a tamper-proof parental-control system.
+> **Preview, not a production release.** The previous v2 preview has been merged into [main](https://github.com/sunilbennur/kids-screen-time-controller/tree/main). Complete the Windows acceptance checklist before relying on it. This is a supervised-use convenience tool, not a tamper-proof parental-control system.
 
 ## What's new
 
@@ -22,6 +22,78 @@ A local-first screen-time helper for parents. Select a YouTube video, start a ti
 | Mobile dashboard | Optional password-protected loopback dashboard; private phone access via Tailscale Serve. |
 
 The original commands still work. Starting a timer replaces the previous timer. No additional script must be run by hand during ordinary use.
+
+## Portable Windows executable (v2.1 preview)
+
+The new portable mode uses one Windows x64 executable, `kids.exe`. It bundles Python, Tkinter, tray dependencies, the scheduler helper and static Chrome extension files. It does **not** require Python, a Python package installation, an application installer or a PATH change on the target PC. Windows PowerShell, Task Scheduler and working Hibernate remain required.
+
+### Download and start
+
+After the Windows portable build workflow passes, download the **kids-portable-windows-x64** artifact on the [Actions page](https://github.com/sunilbennur/kids-screen-time-controller/actions/workflows/portable-build.yml). The artifact ZIP contains `kids.exe` and `kids.exe.sha256`. Extract both to any normal user-writable folder and verify the checksum if desired:
+
+```powershell
+Get-FileHash .\kids.exe -Algorithm SHA256
+Get-Content .\kids.exe.sha256
+```
+
+The hashes should match. The executable is not code-signed; Windows may display a reputation prompt. Use only your own trusted repository build, review the source/checksum, and do not disable Windows security settings.
+
+Double-click `kids.exe` as your normal Windows user. On the first run it generates a local random token and extracts the Chrome extension to:
+
+```text
+%LOCALAPPDATA%\KidsScreenTime\portable\extension
+```
+
+Open `chrome://extensions`, enable Developer mode, select **Load unpacked** and choose that folder. Keep Unhook enabled and refresh existing YouTube tabs. Type `setup` in the console or run `kids.exe setup` to show the exact path again. Chrome still requires manual extension installation; it cannot be silently installed by the executable.
+
+At the prompt, type commands with or without the `kids` prefix:
+
+```text
+kids> 30 no
+kids> s
+kids> +10
+kids> cancel
+kids> help
+kids> exit
+```
+
+No system shell is executed by the interactive prompt. `exit` closes the console only; the background process and scheduled hibernation task remain active until the usual cancellation/expiry rules.
+
+Use the same commands from CMD or PowerShell:
+
+```cmd
+kids.exe 30 no
+kids.exe status
+kids.exe +10
+kids.exe cancel
+kids.exe help
+kids.exe setup
+```
+
+When not in the executable's directory, use the full path or optionally add its folder to your user PATH. If an older kids.bat is on PATH, explicitly use `kids.exe` to avoid ambiguity. Bare `kids.exe` opens the console; `kids.exe start` schedules the default 30-minute session. Bare `kids` in the existing script-based installation still schedules 30 minutes. All other documented aliases are unchanged. For PowerShell in the executable's directory, use `.\kids.exe` if it is not on PATH.
+
+### Moving from the script installation
+
+1. Run `kids c` in the old installation. If its dashboard is running, run `kids dashboard stop`, exit the old tray, and run `kids bridge stop`. For v1.2.2, cancel the timer and restart Windows instead.
+2. Disable the old Kids No Switch Chrome extension (the portable build uses its own stable extension folder and token). Do not load both copies at once.
+3. Double-click the new executable, run `setup` if needed, and load the portable extension folder above. Confirm `s` (status), then perform the Windows checklist below.
+4. The portable build preserves the existing current-user schema-2 controller state, including daily history, PIN and settings. It uses a separate per-user bridge token, and shares the same scheduled task and ports. **Do not run script mode and portable mode concurrently.** To roll back, cancel and stop portable monitoring/dashboard/tray, disable the portable extension, then reload the old extension and use the original scripts.
+
+Portable means no installer or Python dependency; it does save user-specific state locally. The executable can be moved after all portable workers have exited, but do not move/delete it while they are running. It is not a self-contained USB profile; each Windows account has its own token/state. The ordinary task uses Windows scheduler independently even if the launcher closes.
+
+### Build on your Windows PC (developer option)
+
+From the repository root using a Windows PowerShell terminal:
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\build-portable.ps1
+```
+
+The developer machine needs Python 3.12 x64 and Internet access to install the explicitly pinned packaging dependencies. This process runs tests, builds a one-file executable, runs the executable smoke tests with a temporary isolated LOCALAPPDATA directory, and writes `dist\kids.exe` plus `dist\kids.exe.sha256`. No hibernation is scheduled by the smoke tests. Building on Linux does not produce a Windows executable.
+
+The GitHub workflow `.github/workflows/portable-build.yml` builds on a Windows runner for PRs and relevant pushes; it uploads the two files as a workflow artifact. An explicit push of a release tag matching `v2.1.*` creates a **draft** release with the tested binary and checksum. Publish the draft only after real Windows hibernation, fullscreen warning, browser extension, dashboard, tray and voice acceptance testing. The initial executable is x64 and unsigned; native ARM64/32-bit Windows builds and automatic updates are not included.
+
+The existing source installation remains available below.
 
 ## Requirements
 
@@ -129,6 +201,7 @@ For no switching, `kids 20 no`, `kids 20 noswitch`, `kids 20 no-switch`, `kids 2
 | `kids d` | `kids dashboard start` or `kids dashboard` | Start private dashboard |
 | `kids d x` | `kids dashboard stop` | Stop dashboard |
 | `kids t` | `kids tray` | Launch optional tray utility |
+| `kids b start` | `kids bridge start` | Start background monitoring without a timer |
 | `kids b x` | `kids bridge stop` | Stop background monitoring (task remains scheduled) |
 | `kids ?` | `kids help` | Command reference |
 
@@ -221,7 +294,10 @@ flowchart TD
 
 | File | Purpose |
 |---|---|
-| kids.bat / kids.ps1 | Command entry points |
+| kids.bat / kids.ps1 | Source command entry points |
+| portable.py | Single-executable console and worker dispatcher |
+| build-portable.ps1 / requirements-build.txt | Windows packaging and smoke tests |
+| .github/workflows/portable-build.yml | Windows build, artifact and optional draft release |
 | controller.py / core.py | CLI, validation, shared state, timer/budget rules |
 | scheduler.ps1 | Register/replace/query/cancel the named interactive Windows task |
 | bridge.py | Token-protected loopback endpoint and warning monitor |
@@ -239,7 +315,8 @@ The task is named `KidsScreenTime`. It is registered with a one-time trigger for
 | Path | Contents |
 |---|---|
 | C:\Scripts\bridge_config.json | Local token and Python path (ignored by Git) |
-| C:\Scripts\extension\config.js | Token for local browser requests (ignored by Git) |
+| C:\Scripts\extension\config.js | Token for source-mode local browser requests (ignored by Git) |
+| %LOCALAPPDATA%\KidsScreenTime\portable\ | Portable token and extracted extension; not bundled or committed |
 | %LOCALAPPDATA%\KidsScreenTime\controller.json | Settings, salted secret hashes, session timestamps, recent video baseline/change IDs while active, usage history |
 | %LOCALAPPDATA%\KidsScreenTime\controller.lock | Cross-process synchronization |
 | %LOCALAPPDATA%\KidsScreenTime\bridge.log | Local diagnostic messages |
@@ -275,6 +352,7 @@ node --check extension\heartbeat.js
 - [ ] Disable extension during a monitored timer, check disconnect warning/status after about 50 seconds; re-enable/reload and verify recovery.
 - [ ] Install optional tray support and check menu and PIN.
 - [ ] Authenticate dashboard on localhost and then via private Tailscale HTTPS; test controls and incorrect passphrase.
+- [ ] For portable mode, test on Windows without Python installed. Double-click the executable, load the extracted extension, verify short/full commands in the console and CMD, close the console while a timer is active, then open it again and confirm status. Test actual full-screen warning/hibernation, voice, tray and dashboard. Cancel and stop all workers before moving the executable.
 
 Development verification covers Python logic, authenticated HTTP routes and JS syntax checks. Actual Windows task scheduling, speech voices, Chrome DNR enforcement, fullscreen/monitor placement, tray and Tailscale must be validated on the target PC.
 
