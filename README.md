@@ -96,7 +96,7 @@ To check the native warning GUI, run `python -m tkinter` and close the test wind
 Download a ZIP of the repository or clone it using Git:
 
 ```powershell
-git clone https://github.com/sunilbennur/kids.git C:\Scripts\kids-source
+git clone https://github.com/sunilbennur/kids-screen-time-controller.git C:\Scripts\kids-source
 ```
 
 Use the **contents** of the source folder for the following steps, not an extra nested folder. The recommended installation path is `C:\Scripts`.
