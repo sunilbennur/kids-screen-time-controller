@@ -4,7 +4,7 @@
 
 A local-first screen-time helper for parents. Select a YouTube video, start a timer, and optionally limit video switching. The computer locks and hibernates when the timer expires. The Unhook extension complements this tool by hiding distracting recommendations.
 
-> **Preview, not a production release.** The stable v1.2.2 remains on [main](https://github.com/sunilbennur/kids-screen-time-controller/tree/main) until the preview is tested on Windows. The program is intended for supervised use on your own devices, not as a tamper-proof parental-control system.
+> **Preview, not a production release.** The v2 preview has been merged into [main](https://github.com/sunilbennur/kids-screen-time-controller/tree/main). Complete the Windows acceptance checklist before relying on it. This is a supervised-use convenience tool, not a tamper-proof parental-control system.
 
 ## What's new
 
@@ -35,10 +35,10 @@ The original commands still work. Starting a timer replaces the previous timer. 
 
 1. With your existing installation, run `kids c`. Confirm the timer is inactive.
 2. Back up the entire existing `C:\Scripts` project folder, including its configuration and extension folder.
-3. Download the [preview branch](https://github.com/sunilbennur/kids-screen-time-controller/tree/feature/screen-time-improvements) using **Code → Download ZIP**, or clone into a separate staging directory:
+3. Download the [repository](https://github.com/sunilbennur/kids-screen-time-controller/tree/main) using **Code → Download ZIP**, or clone into a separate staging directory:
 
    ```cmd
-   git clone -b feature/screen-time-improvements https://github.com/sunilbennur/kids-screen-time-controller.git
+   git clone https://github.com/sunilbennur/kids-screen-time-controller.git
    ```
 
 4. Copy its project files into your existing `C:\Scripts` folder (retain the original folder path for the Chrome extension). Keep `bridge_config.json`; never commit or share it.
@@ -48,6 +48,10 @@ The original commands still work. Starting a timer replaces the previous timer. 
 8. Run `kids help` and `kids s`. Perform the adult-only test below before using the preview with children.
 
 The new version stores its own schema-2 state in `%LOCALAPPDATA%\KidsScreenTime\controller.json`. Old v1 timers/history are not migrated; cancel the old timer first. No new package dependencies are needed for normal use.
+
+### Updating an existing v2 installation
+
+If you are already using v2 and only installing this command-alias update, back up and replace `C:\Scripts\controller.py` with the updated file. The bridge, scheduler and Chrome extension are unchanged, so setup, restart and extension reload are not required for this update. Run `kids help` to confirm the new aliases.
 
 ## First-time installation
 
@@ -79,35 +83,56 @@ If the child switches to another observed YouTube video, a centered red countdow
 
 ## Commands
 
-| Command | Description |
-|---|---|
-| `kids` | Normal 30-minute session |
-| `kids 20` | Normal 20-minute session |
-| `kids 20 no` | No video switches; `noswitch` or `0` are aliases |
-| `kids 30 2` | 30 minutes, two observed video changes permitted |
-| `kids s` / `kids status` | Status, remaining minutes, deadline, monitor, daily usage, extension health |
-| `kids c` / `kids cancel` | Cancel the active timer |
-| `kids +10` | Add ten minutes (subject to daily limit) |
-| `kids -5` | Subtract five minutes |
-| `kids h` | Schedule lock and hibernate in roughly five seconds |
-| `kids limit 60` | Set daily budget to 60 elapsed session minutes |
-| `kids limit off` | Disable daily budget |
-| `kids log` | Print the last seven daily totals and recent sessions |
-| `kids voice en` | Enable English spoken reminders |
-| `kids voice kn` | Prefer Kannada spoken reminders |
-| `kids voice off` | Disable speech |
-| `kids warnings on` / `off` | Toggle ordinary advance warnings (not violation warnings) |
-| `kids pin set` / `off` | Configure or disable parent PIN; prompted without echo |
-| `kids allow list` | Show allowed domains |
-| `kids allow add example.com` | Approve a domain and its subdomains |
-| `kids allow remove example.com` | Remove an approved domain |
-| `kids allow on` / `off` | Toggle active-session website rules |
-| `kids dashboard password` | Set separate dashboard passphrase |
-| `kids dashboard` | Start private dashboard |
-| `kids dashboard stop` | Stop dashboard |
-| `kids tray` | Launch optional tray utility |
-| `kids bridge stop` | Stop background monitoring (task remains scheduled) |
-| `kids help` | Command reference |
+Every shortcut and its full command are interchangeable. Existing syntax continues to work. Command keywords and subcommands are case-insensitive.
+
+### Timer management
+
+| Shortcut | Full command | Description |
+|---|---|---|
+| `kids` | `kids start` | Normal 30-minute session |
+| `kids 20` | `kids start 20` | Start or replace a normal 20-minute timer |
+| `kids 20 no` | `kids start 20 noswitch` | No video switches |
+| `kids 30 2` | `kids start 30 2` | Allow two observed video changes in 30 minutes |
+| `kids s` | `kids status` | Remaining time, deadline, monitoring and daily usage |
+| `kids c` | `kids cancel` | Cancel the active timer |
+| `kids +10` or `kids e 10` | `kids extend 10` | Add ten minutes (subject to daily limit) |
+| `kids -5` or `kids r 5` | `kids reduce 5` | Subtract five minutes |
+| `kids h` | `kids hibernate` | Schedule lock and hibernate in roughly five seconds |
+
+For no switching, `kids 20 no`, `kids 20 noswitch`, `kids 20 no-switch`, `kids 20 --no-switch`, `kids 20 no switch` and `kids 20 0` are all equivalent. The same modes are accepted after `kids start 20`.
+
+### Settings and usage
+
+| Shortcut | Full command | Description |
+|---|---|---|
+| `kids lg` | `kids log` or `kids history` | Print the last seven daily totals and recent sessions |
+| `kids l 60` | `kids limit 60` | Set daily budget to 60 elapsed session minutes |
+| `kids l off` | `kids limit off` | Disable daily budget |
+| `kids v en` | `kids voice en` | Enable English spoken reminders |
+| `kids v kn` | `kids voice kn` | Prefer Kannada spoken reminders |
+| `kids v off` | `kids voice off` | Disable speech |
+| `kids w on` | `kids warnings on` | Enable ordinary advance warnings |
+| `kids w off` | `kids warnings off` | Disable ordinary advance warnings (not violation warnings) |
+| `kids p s` | `kids pin set` | Set parent PIN with secure prompt |
+| `kids p off` | `kids pin off` | Disable parent PIN after authorization |
+| `kids a ls` | `kids allow list` | Show allowed domains |
+| `kids a add example.com` | `kids allow add example.com` | Approve domain and its subdomains |
+| `kids a rm example.com` | `kids allow remove example.com` | Remove an approved domain |
+| `kids a on` | `kids allow on` | Enable active-session website rules |
+| `kids a off` | `kids allow off` | Disable website rules |
+
+### Dashboard, tray and help
+
+| Shortcut | Full command | Description |
+|---|---|---|
+| `kids d pw` | `kids dashboard password` | Set separate dashboard passphrase |
+| `kids d` | `kids dashboard start` or `kids dashboard` | Start private dashboard |
+| `kids d x` | `kids dashboard stop` | Stop dashboard |
+| `kids t` | `kids tray` | Launch optional tray utility |
+| `kids b x` | `kids bridge stop` | Stop background monitoring (task remains scheduled) |
+| `kids ?` | `kids help` | Command reference |
+
+You can mix short and long keywords, such as `kids a remove example.com` or `kids allow rm example.com`. The full name `allowlist` also works in place of `allow`. Help also accepts `kids -h`, `kids --help`, or `kids /?`; bare `kids h` means hibernate, not help.
 
 Timer duration: 1–1440 minutes; allowed changes: 0–100. A reduction that would reach zero uses a short grace period for Task Scheduler. A video-switch penalty cannot be extended; cancel or start a fresh session as parent. Commands in PowerShell can use `kids.bat` in place of `kids`.
 
@@ -274,4 +299,4 @@ This tool is for supervised parental use, **not a tamper-proof OS-wide security 
 
 ## Contributing
 
-Open a GitHub issue describing Windows/Python/Chrome versions, the command used, and the observed behavior. Include sanitized logs, never secrets. Before merging this preview, complete the manual Windows checklist and keep the existing CodeQL workflow unchanged.
+Open a GitHub issue describing Windows/Python/Chrome versions, the command used, and the observed behavior. Include sanitized logs, never secrets. Before releasing v2, complete the manual Windows checklist and keep the existing CodeQL workflow unchanged.

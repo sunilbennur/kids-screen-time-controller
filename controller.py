@@ -9,28 +9,86 @@ import urllib.request
 from core import Controller, ControlError, PORT, DASHBOARD_PORT, VERSION, config, launch, secret_hash, verify_secret
 
 HELP = """Kids Screen Time Controller v2 preview
-  kids [30]          Start or replace a normal timer (default 30 minutes)
-  kids 20 no         No video switching (also: noswitch, 0)
-  kids 30 2          Allow two observed video changes
-  kids s             Status (also: status)
-  kids c             Cancel (also: cancel)
-  kids +10 / -5      Add or subtract minutes
-  kids h             Lock and hibernate in about five seconds
-  kids log           Usage history (elapsed session time)
-  kids limit 60      Daily limit in minutes; limit off disables
-  kids voice en      Voice: en, kn, off (installed Windows voices)
-  kids warnings on   Advance warnings: on or off
-  kids pin set/off   Optional parent PIN, prompted securely
-  kids allow list    Approved Chrome domains
-  kids allow add example.com / remove example.com
-  kids allow on/off  Apply approved domains during active timers
-  kids dashboard password   Set separate dashboard passphrase
-  kids dashboard     Start private dashboard on 127.0.0.1:47633
-  kids dashboard stop       Stop private dashboard
-  kids tray          Optional tray app (pip install -r requirements-tray.txt)
-  kids bridge stop   Stop background monitor (timer remains scheduled)
-  kids help          Show commands
+SHORT COMMAND                     FULL COMMAND / PURPOSE
+kids                              kids start                 Default 30-minute timer
+kids 20                           kids start 20              Start or replace timer
+kids 20 no                        kids start 20 noswitch     No video switching
+                                  (no-switch, no switch, 0 also accepted)
+kids 30 2                         kids start 30 2            Allow two video changes
+kids s                            kids status                Show timer status
+kids c                            kids cancel                Cancel timer
+kids +10 (or kids e 10)           kids extend 10             Add ten minutes
+kids -5 (or kids r 5)            kids reduce 5              Subtract five minutes
+kids h                            kids hibernate             Lock and hibernate in ~5 sec
+kids lg                           kids log (or kids history) Usage history
+kids l 60                         kids limit 60              Set daily limit
+kids l off                        kids limit off             Disable daily limit
+kids v en / kn / off              kids voice en / kn / off   Voice warnings
+kids w on / off                   kids warnings on / off     Advance warnings
+kids p s                          kids pin set               Set parent PIN
+kids p off                        kids pin off               Disable parent PIN
+kids a ls                         kids allow list            Show approved domains
+kids a add example.com            kids allow add example.com Approve domain
+kids a rm example.com             kids allow remove example.com Remove domain
+kids a on / off                   kids allow on / off        Website restrictions
+kids d pw                         kids dashboard password     Set dashboard passphrase
+kids d                            kids dashboard start        Start private dashboard
+kids d x                          kids dashboard stop         Stop private dashboard
+kids t                            kids tray                   Launch optional tray
+kids b x                          kids bridge stop            Stop monitor (timer stays)
+kids ?                            kids help                   Show this help
+
+Short/full forms can be mixed, e.g. kids allow rm example.com or kids a remove example.com.
+Keywords are case-insensitive. Existing kids dashboard, kids -h, kids --help and kids /? still work.
 """
+
+COMMAND_ALIASES = {
+    "s": "status", "c": "cancel", "h": "hibernate",
+    "lg": "log", "history": "log", "l": "limit", "v": "voice",
+    "w": "warnings", "p": "pin", "a": "allow", "allowlist": "allow",
+    "d": "dashboard", "t": "tray", "b": "bridge",
+    "e": "extend", "r": "reduce",
+    "?": "help", "-h": "help", "--help": "help", "/?": "help",
+}
+SUBCOMMAND_ALIASES = {
+    "allow": {"ls": "list", "rm": "remove"},
+    "pin": {"s": "set"},
+    "dashboard": {"pw": "password", "x": "stop"},
+    "bridge": {"x": "stop"},
+}
+NO_SWITCH_ALIASES = {"no", "noswitch", "no-switch", "--no-switch", "0"}
+
+
+def normalize_args(argv):
+    """Translate equivalent CLI spellings before dispatch or PIN authorization."""
+    args = list(argv)
+    if not args:
+        return ["30"]
+    cmd = args[0].lower()
+    cmd = COMMAND_ALIASES.get(cmd, cmd)
+    rest = args[1:]
+    if cmd == "start":
+        if not rest:
+            return ["30"]
+        cmd, rest = rest[0], rest[1:]
+        if not re.fullmatch(r"[0-9]+", cmd):
+            raise ControlError("Use kids start [minutes] [noswitch|allowed switches].")
+    if re.fullmatch(r"[0-9]+", cmd):
+        if len(rest) == 2 and [v.lower() for v in rest] == ["no", "switch"]:
+            rest = ["0"]
+        elif len(rest) == 1 and rest[0].lower() in NO_SWITCH_ALIASES:
+            rest = ["0"]
+        return [cmd, *rest]
+    if cmd in ("extend", "reduce"):
+        if len(rest) != 1 or not re.fullmatch(r"[0-9]+", rest[0]) or int(rest[0]) == 0:
+            raise ControlError(f"Use kids {cmd} <positive minutes>.")
+        return [("+" if cmd == "extend" else "-") + rest[0]]
+    if rest and cmd in {"limit", "voice", "warnings", "pin", "allow", "dashboard", "bridge"}:
+        sub = rest[0].lower()
+        rest[0] = SUBCOMMAND_ALIASES.get(cmd, {}).get(sub, sub)
+    if cmd == "dashboard" and rest == ["start"]:
+        rest = []
+    return [cmd, *rest]
 
 def request_local(port, path, method="GET"):
     request = urllib.request.Request(f"http://127.0.0.1:{port}{path}", method=method,
@@ -98,14 +156,13 @@ def print_history(s):
         print(f"  {format_time(item['started'])}  {max(0,item['deadline']-item['started'])/60:.1f} min  {item['reason']}  switches={item['switches']}")
 
 def main(argv=None):
-    args = list(sys.argv[1:] if argv is None else argv)
-    if not args: args = ["30"]
-    cmd = args[0].lower()
-    if cmd in ("help", "-h", "--help", "/?"):
-        print(HELP); return 0
-    control = Controller()
     try:
-        if cmd in ("status", "s") and len(args) == 1:
+        args = normalize_args(sys.argv[1:] if argv is None else argv)
+        cmd = args[0]
+        if cmd == "help" and len(args) == 1:
+            print(HELP); return 0
+        control = Controller()
+        if cmd == "status" and len(args) == 1:
             print_status(control.status())
             with control.store.lock():
                 current = control.active(control.store.read(), control.clock())
@@ -129,13 +186,13 @@ def main(argv=None):
         authorize(control)
         if re.fullmatch(r"\d+", cmd) and len(args) <= 2:
             switches = None
-            if len(args) == 2: switches = 0 if args[1].lower() in ("no", "noswitch") else args[1]
+            if len(args) == 2: switches = args[1]
             ensure_bridge(); result = control.start(cmd, switches)
         elif re.fullmatch(r"[+-]\d+", cmd) and len(args) == 1:
             ensure_bridge(); result = control.adjust(cmd.replace("+", ""))
-        elif cmd in ("c", "cancel") and len(args) == 1:
+        elif cmd == "cancel" and len(args) == 1:
             result = control.cancel()
-        elif cmd == "h" and len(args) == 1:
+        elif cmd == "hibernate" and len(args) == 1:
             ensure_bridge(); result = control.hibernate()
         elif cmd == "limit" and len(args) == 2:
             result = control.setting("daily_limit", 0 if args[1] == "off" else args[1])
