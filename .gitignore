@@ -1,0 +1,32 @@
+# Per-installation configuration and secrets
+/bridge_config.json
+/extension/config.js
+.env
+.env.*
+*.pem
+*.key
+
+# Python artifacts and virtual environments
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+venv/
+
+# Runtime state, logs and local backups
+state.json
+baseline.json
+warning-*.json
+*.log
+*.tmp
+*.bak
+/backups/
+/dist/
+*.zip
+
+# Editor / operating system artifacts
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+Desktop.ini
