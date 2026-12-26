@@ -1,6 +1,18 @@
-Kids Screen Time Controller v2 preview
+Kids Screen Time Controller v2.1 portable preview
 =====================================
 Read README.md for installation, update, testing and rollback instructions.
+
+Portable mode (Windows x64): obtain the tested kids.exe from the Windows
+portable build workflow artifact or a published release. Double-click
+kids.exe for the interactive command console, type setup for the Chrome
+extension path, and load that folder in chrome://extensions. Python and
+an installer are not required on the target PC. Existing v2 users must
+cancel/stop the old bridge/dashboard/tray and disable the old extension
+before switching. Shared per-user history/PIN/settings are retained.
+In the interactive console, enter 30 no, s, +10, c, or help without the
+kids prefix. Type exit to close (the timer remains active). From CMD,
+use kids.exe 30 no or kids.exe status. Bare kids.exe opens the console;
+kids.exe start schedules 30 minutes. The old scripts still work.
 
 Existing v1.2.2 installations: cancel the old timer, back up C:\Scripts, copy
 all v2 files into the same folder, run setup.bat, restart Windows, then reload
@@ -31,6 +43,7 @@ kids d pw                     kids dashboard password
 kids d                        kids dashboard start
 kids d x                      kids dashboard stop
 kids t                        kids tray
+kids b start                  kids bridge start
 kids b x                      kids bridge stop
 kids ?                        kids help
 

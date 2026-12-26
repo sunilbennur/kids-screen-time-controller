@@ -13,11 +13,17 @@ import secrets
 import subprocess
 import sys
 import time
+import threading
 import uuid
 
 ROOT = Path(__file__).resolve().parent
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "KidsScreenTime"
-VERSION = "2.0.0-preview"
+VERSION = "2.1.0-preview"
+FROZEN = bool(getattr(sys, "frozen", False))
+PORTABLE_MODE = FROZEN
+PORTABLE_HOME = STATE_DIR / "portable"
+_external_lock = threading.RLock()
+WORKER_ROLES = {"bridge.py": "bridge", "dashboard.py": "dashboard", "warning.py": "warning", "tray.py": "tray"}
 PORT = 47632
 DASHBOARD_PORT = 47633
 VIDEO_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")
@@ -151,14 +157,15 @@ class WindowsScheduler:
     def execute(self, action, deadline=None):
         if os.name != "nt":
             raise ControlError("The Windows scheduler is only available on Windows")
-        cmd = ["powershell.exe", "-NoProfile", "-ExecutionPolicy", "Bypass",
+        cmd = [powershell_path(), "-NoProfile", "-ExecutionPolicy", "Bypass",
                "-File", str(ROOT / "scheduler.ps1"), "-Action", action]
         if deadline is not None:
             cmd += ["-DeadlineUtc", dt.datetime.fromtimestamp(deadline, dt.timezone.utc).isoformat()]
         try:
-            result = subprocess.run(cmd, capture_output=True, text=True,
-                                    encoding="utf-8", errors="replace", timeout=25,
-                                    creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+            with external_program_environment() as env:
+                result = subprocess.run(cmd, capture_output=True, text=True,
+                                        encoding="utf-8", errors="replace", timeout=25, env=env,
+                                        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
         except (OSError, subprocess.TimeoutExpired) as exc:
             raise ControlError("Windows Task Scheduler could not be reached") from exc
         if result.returncode:
@@ -424,10 +431,40 @@ class Controller:
             return self.store.read()["settings"]
 
 def config():
-    data = json_read(ROOT / "bridge_config.json", {})
-    if not data.get("token"):
-        raise ControlError("Run setup.bat first to generate local bridge configuration.")
+    path = (PORTABLE_HOME if PORTABLE_MODE else ROOT) / "bridge_config.json"
+    data = json_read(path, {})
+    if not isinstance(data, dict) or not isinstance(data.get("token"), str) or not data["token"]:
+        raise ControlError("Run kids.exe setup for portable mode, or setup.bat for script mode.")
     return data
+
+def powershell_path():
+    # Prefer the actual system executable, not a similarly named file beside the portable app.
+    if os.name == "nt":
+        return str(Path(os.environ.get("SystemRoot", r"C:\Windows")) /
+                   "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe")
+    return "powershell.exe"
+
+@contextlib.contextmanager
+def external_program_environment():
+    """Undo the frozen application's DLL search changes for Windows system programs."""
+    env = os.environ.copy()
+    if not FROZEN or os.name != "nt":
+        yield env
+        return
+    import ctypes
+    bundle = str(getattr(sys, "_MEIPASS", ROOT))
+    env["PATH"] = os.pathsep.join(
+        p for p in env.get("PATH", "").split(os.pathsep)
+        if not p or not os.path.normcase(os.path.abspath(p)).startswith(os.path.normcase(bundle) + os.sep)
+        and os.path.normcase(os.path.abspath(p)) != os.path.normcase(bundle))
+    # SetDllDirectory is process-global. Serialize calls in a dashboard/bridge worker.
+    with _external_lock:
+        ctypes.windll.kernel32.SetDllDirectoryW(None)
+        try:
+            yield env
+        finally:
+            ctypes.windll.kernel32.SetDllDirectoryW(bundle)
+
 
 def log(message):
     try:
@@ -438,6 +475,20 @@ def log(message):
         pass
 
 def launch(script, *args):
-    return subprocess.Popen([sys.executable, str(ROOT / script), *map(str, args)],
-        cwd=str(ROOT), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+    if script not in WORKER_ROLES:
+        raise ControlError("Unknown background worker")
+    if PORTABLE_MODE:
+        prefix = [sys.executable] if FROZEN else [sys.executable, str(ROOT / "portable.py")]
+        command = [*prefix, "--worker", WORKER_ROLES[script], *map(str, args)]
+        env = os.environ.copy()
+        # A one-file child may outlive its launcher. Give it its own extraction lifetime.
+        if FROZEN:
+            env["PYINSTALLER_RESET_ENVIRONMENT"] = "1"
+        cwd = str(PORTABLE_HOME)
+    else:
+        command = [sys.executable, str(ROOT / script), *map(str, args)]
+        env = None
+        cwd = str(ROOT)
+    return subprocess.Popen(command, cwd=cwd, env=env,
+        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))

@@ -6,9 +6,11 @@ import re
 import sys
 import time
 import urllib.request
+import urllib.error
+import core
 from core import Controller, ControlError, PORT, DASHBOARD_PORT, VERSION, config, launch, secret_hash, verify_secret
 
-HELP = """Kids Screen Time Controller v2 preview
+HELP = f"""Kids Screen Time Controller {VERSION}
 SHORT COMMAND                     FULL COMMAND / PURPOSE
 kids                              kids start                 Default 30-minute timer
 kids 20                           kids start 20              Start or replace timer
@@ -35,6 +37,7 @@ kids d pw                         kids dashboard password     Set dashboard pass
 kids d                            kids dashboard start        Start private dashboard
 kids d x                          kids dashboard stop         Stop private dashboard
 kids t                            kids tray                   Launch optional tray
+kids b start                      kids bridge start          Start monitor without a timer
 kids b x                          kids bridge stop            Stop monitor (timer stays)
 kids ?                            kids help                   Show this help
 
@@ -56,7 +59,7 @@ SUBCOMMAND_ALIASES = {
     "dashboard": {"pw": "password", "x": "stop"},
     "bridge": {"x": "stop"},
 }
-NO_SWITCH_ALIASES = {"no", "noswitch", "no-switch", "--no-switch", "0"}
+NO_SWITCH_ALIASES = {"no", "noswitch", "no-switch", "no switch", "--no-switch", "0"}
 
 
 def normalize_args(argv):
@@ -105,11 +108,15 @@ def ensure_bridge():
         raise ControlError("An older bridge is running. Stop it before upgrading.")
     except ControlError:
         raise
+    except urllib.error.HTTPError as exc:
+        if exc.code == 403:
+            raise ControlError("Another bridge is using port 47632 with a different token. Stop the old installation's bridge first.") from exc
     except Exception:
         pass
     config()
     launch("bridge.py")
-    for _ in range(15):
+    # One-file executables need time to extract a new independent worker.
+    for _ in range(100 if core.PORTABLE_MODE else 15):
         time.sleep(.2)
         try:
             if request_local(PORT, "/health").get("version") == VERSION:
@@ -218,7 +225,7 @@ def main(argv=None):
             except Exception: running = False
             if not running:
                 launch("dashboard.py")
-                for _ in range(12):
+                for _ in range(80 if core.PORTABLE_MODE else 12):
                     time.sleep(.25)
                     try:
                         if request_local(DASHBOARD_PORT, "/health").get("version") == VERSION: running = True; break
@@ -227,6 +234,8 @@ def main(argv=None):
             print("Dashboard: http://127.0.0.1:47633 (username parent)")
             print("For private phone access: tailscale serve --bg http://127.0.0.1:47633")
             return 0
+        elif cmd == "bridge" and args[1:] == ["start"]:
+            ensure_bridge(); print("Background monitor running."); return 0
         elif cmd == "bridge" and args[1:] == ["stop"]:
             request_local(PORT, "/stop", "POST"); print("Monitor stopping; existing Windows task stays scheduled."); return 0
         else:
