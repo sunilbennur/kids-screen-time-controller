@@ -103,8 +103,10 @@ def request_local(port, path, method="GET"):
     with opener.open(request, timeout=1.5) as response:
         return json.load(response)
 
+EXISTING_BRIDGE_GRACE_SECONDS = 6
+
 def bridge_probe():
-    """Check authenticated health; distinguish a free port from a conflicting service."""
+    """Distinguish authenticated health, an unopened port, a pending response and a conflict."""
     try:
         health = request_local(PORT, "/health")
     except ControlError:
@@ -119,7 +121,7 @@ def bridge_probe():
                 pass
         except OSError:
             return "offline", "No bridge is responding on port 47632."
-        return "conflict", "Port 47632 accepts connections but did not return valid bridge health. Check the process using that port before starting another bridge."
+        return "unready", "Port 47632 accepts connections but has not returned valid bridge health yet."
     if isinstance(health, dict) and health.get("version") == VERSION:
         return "ready", f"Bridge connected ({VERSION})."
     if isinstance(health, dict) and isinstance(health.get("version"), str):
@@ -153,6 +155,18 @@ def _ensure_bridge_locked():
         return
     if status == "conflict":
         raise ControlError(detail)
+    if status == "unready":
+        # A pre-existing worker may still be initializing. Never spawn a competing
+        # process while the port is occupied, even if the health probe times out.
+        end = time.monotonic() + EXISTING_BRIDGE_GRACE_SECONDS
+        while time.monotonic() < end:
+            time.sleep(.25)
+            status, detail = bridge_probe()
+            if status == "ready":
+                return
+            if status == "conflict":
+                raise ControlError(detail)
+        raise ControlError("Port 47632 did not return valid bridge health. Run kids doctor and check the listener. No new bridge was launched.")
     # Do not register a timer until the authenticated monitor is reachable.
     if core.PORTABLE_MODE:
         print("Starting background monitor (first start may take up to 45 seconds)...")
@@ -169,6 +183,8 @@ def _ensure_bridge_locked():
             return
         if status == "conflict":
             raise ControlError(detail)
+        # Both offline and unready are transient while our own worker is alive.
+        # TCP listen can precede HTTP readiness; keep waiting within the deadline.
         code = process.poll()
         if code is not None:
             error = f"Bridge worker exited with code {code}. Check {core.worker_log_path('bridge.py')} and bridge.log; run kids doctor."

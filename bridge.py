@@ -106,8 +106,12 @@ def main():
         # Lifetime lock shared by script and portable modes. Winsock exclusive
         # binding additionally protects against listeners outside our state folder.
         with control.store.lock(timeout=.5, name="bridge-instance.lock"):
-            with ExclusiveLoopbackServer(("127.0.0.1", PORT), Handler) as server:
-                server.token = config()["token"]
+            # Read config and initialize authentication before opening the listener.
+            token = config()["token"]
+            with ExclusiveLoopbackServer(("127.0.0.1", PORT), Handler, bind_and_activate=False) as server:
+                server.token = token
+                server.server_bind()
+                server.server_activate()
                 threading.Thread(target=monitor, args=(stop,), daemon=True).start()
                 log(f"Bridge ready on 127.0.0.1:{PORT}, PID {os.getpid()}, version {VERSION}")
                 server.serve_forever()

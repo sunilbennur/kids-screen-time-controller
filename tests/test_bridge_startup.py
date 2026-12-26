@@ -28,7 +28,7 @@ class BridgeStartupTests(unittest.TestCase):
             start.assert_not_called()
 
     def test_invalid_health_and_open_port(self):
-        with patch.object(cli, "request_local", side_effect=ValueError("invalid JSON")), patch.object(cli.socket, "create_connection"), patch.object(cli, "launch") as start:
+        with patch.object(cli, "request_local", side_effect=ValueError("invalid JSON")), patch.object(cli.socket, "create_connection"), patch.object(cli, "EXISTING_BRIDGE_GRACE_SECONDS", 0), patch.object(cli, "launch") as start:
             with self.assertRaisesRegex(core.ControlError, "valid bridge health"):
                 cli.ensure_bridge()
             start.assert_not_called()
@@ -37,6 +37,36 @@ class BridgeStartupTests(unittest.TestCase):
         process = Mock()
         with patch.object(cli, "bridge_probe", side_effect=[("offline", "no bridge"), ("ready", "connected")]), patch.object(cli, "launch", return_value=process) as start, patch.object(cli.time, "sleep"):
             cli.ensure_bridge()
+            start.assert_called_once_with("bridge.py")
+
+    def test_open_port_with_transient_health_failure_is_unready(self):
+        with patch.object(cli, "request_local", side_effect=TimeoutError("startup delay")), patch.object(cli.socket, "create_connection"):
+            status, detail = cli.bridge_probe()
+            self.assertEqual(status, "unready")
+            self.assertIn("not returned valid bridge health", detail)
+
+    def test_new_worker_waits_through_unready_probe(self):
+        process = Mock()
+        process.poll.return_value = None
+        probes = [("offline", "no bridge"), ("unready", "initializing"),
+                  ("unready", "initializing"), ("ready", "connected")]
+        with patch.object(cli, "bridge_probe", side_effect=probes) as probe, patch.object(cli, "launch", return_value=process) as start, patch.object(cli.time, "sleep"):
+            cli.ensure_bridge()
+            self.assertEqual(probe.call_count, 4)
+            self.assertEqual(process.poll.call_count, 2)
+            start.assert_called_once_with("bridge.py")
+
+    def test_existing_unready_bridge_becomes_ready_without_launch(self):
+        with patch.object(cli, "bridge_probe", side_effect=[("unready", "initializing"), ("ready", "connected")]), patch.object(cli, "launch") as start, patch.object(cli.time, "sleep"):
+            cli.ensure_bridge()
+            start.assert_not_called()
+
+    def test_hard_conflict_after_launch_is_not_retried(self):
+        process = Mock()
+        process.poll.return_value = None
+        with patch.object(cli, "bridge_probe", side_effect=[("offline", "no bridge"), ("conflict", "different token")]), patch.object(cli, "launch", return_value=process) as start, patch.object(cli.time, "sleep"):
+            with self.assertRaisesRegex(core.ControlError, "different token"):
+                cli.ensure_bridge()
             start.assert_called_once_with("bridge.py")
 
     def test_child_exit_reports_exit_code(self):

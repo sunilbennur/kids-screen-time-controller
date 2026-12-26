@@ -20,7 +20,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "KidsScreenTime"
-VERSION = "2.1.1-preview"
+VERSION = "2.1.1-preview.2"
 FROZEN = bool(getattr(sys, "frozen", False))
 PORTABLE_MODE = FROZEN
 PORTABLE_HOME = STATE_DIR / "portable"
