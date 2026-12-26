@@ -1,131 +1,78 @@
-"""Native, non-modal red countdown above the selected screen, no OK button."""
-import ctypes
-from ctypes import wintypes
-from datetime import datetime, timezone
-import json
+"""Non-modal centered native warning; closes when its timer changes."""
 import math
+import subprocess
 import sys
 import time
-import uuid
+import tkinter as tk
+from core import Store, STATE_DIR, write_json, log
 
-from bridge import STATE, log, parse_deadline, read_json
+MESSAGES = {
+    "five": ("SCREEN TIME REMINDER", "Screen time is ending soon.", "#B66A10"),
+    "minute": ("SCREEN TIME REMINDER", "Screen time is ending soon.", "#B66A10"),
+    "final": ("SCREEN TIME ENDING", "Computer will hibernate in", "#AD1919"),
+    "violation": ("KIDS SCREEN TIME WARNING", "Video changed. Computer will hibernate in", "#AD1919"),
+    "health": ("VIDEO MONITOR DISCONNECTED", "Chrome monitoring is unavailable. The timer is still active.", "#805421"),
+}
+VOICE = {
+    "en": {"five":"Screen time is ending soon.", "minute":"Screen time will end soon.", "final":"Ten seconds remaining.", "violation":"Video changed. The computer will hibernate soon."},
+    "kn": {"five":"ಪರದೆಯ ಸಮಯ ಶೀಘ್ರದಲ್ಲೇ ಮುಗಿಯುತ್ತದೆ.", "minute":"ಪರದೆಯ ಸಮಯ ಮುಗಿಯಲಿದೆ.", "final":"ಹತ್ತು ಸೆಕೆಂಡುಗಳು ಉಳಿದಿವೆ.", "violation":"ವೀಡಿಯೊ ಬದಲಾಯಿಸಲಾಗಿದೆ. ಕಂಪ್ಯೂಟರ್ ಶೀಘ್ರದಲ್ಲೇ ಹೈಬರ್ನೇಟ್ ಆಗುತ್ತದೆ."},
+}
 
+def speak(language, kind):
+    if language not in VOICE or kind not in VOICE[language]:
+        return None
+    # Static messages passed as UTF-16LE encoded PowerShell, without interpolating user input.
+    import base64
+    msg = VOICE[language][kind].replace("'", "''")
+    fallback = VOICE["en"][kind].replace("'", "''")
+    code = "Add-Type -AssemblyName System.Speech; $s=New-Object System.Speech.Synthesis.SpeechSynthesizer; "
+    if language == "kn":
+        code += "$v=$s.GetInstalledVoices() | Where-Object {$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'kn*'} | Select-Object -First 1; "
+        code += f"if($v){{$s.SelectVoice($v.VoiceInfo.Name);$s.Speak('{msg}')}}else{{$s.Speak('{fallback}')}}"
+    else:
+        code += f"$v=$s.GetInstalledVoices() | Where-Object {{$_.Enabled -and $_.VoiceInfo.Culture.Name -like 'en*'}} | Select-Object -First 1; if($v){{$s.SelectVoice($v.VoiceInfo.Name)}}; $s.Speak('{msg}')"
+    return subprocess.Popen(["powershell.exe","-NoProfile","-EncodedCommand",base64.b64encode(code.encode("utf-16le")).decode()],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, creationflags=getattr(subprocess,"CREATE_NO_WINDOW",0))
 
-def remaining_seconds(deadline, now=None):
-    return max(0, math.ceil((deadline - (now or datetime.now(timezone.utc))).total_seconds()))
-
-
-def active_monitor():
-    """Take a snapshot of the monitor containing the foreground window."""
-    user32 = ctypes.windll.user32
-    try:
-        user32.SetProcessDPIAware()
-        class MonitorInfo(ctypes.Structure):
-            _fields_ = [("cbSize", wintypes.DWORD), ("rcMonitor", wintypes.RECT),
-                        ("rcWork", wintypes.RECT), ("dwFlags", wintypes.DWORD)]
-        user32.GetForegroundWindow.restype = wintypes.HWND
-        user32.MonitorFromWindow.argtypes = [wintypes.HWND, wintypes.DWORD]
-        user32.MonitorFromWindow.restype = wintypes.HANDLE
-        monitor = user32.MonitorFromWindow(user32.GetForegroundWindow(), 2)
-        info = MonitorInfo()
-        info.cbSize = ctypes.sizeof(info)
-        user32.GetMonitorInfoW.argtypes = [wintypes.HANDLE, ctypes.POINTER(MonitorInfo)]
-        if user32.GetMonitorInfoW(monitor, ctypes.byref(info)):
-            r = info.rcMonitor
-            return r.left, r.top, r.right, r.bottom
-    except Exception as exc:
-        log("Warning monitor selection fallback: " + str(exc))
-    return None
-
-
-def pin_window(root, x, y, width, height):
-    """Keep overlay above normal/fullscreen browser windows without requesting focus."""
-    try:
-        user32 = ctypes.windll.user32
-        user32.GetAncestor.argtypes = [wintypes.HWND, wintypes.UINT]
-        user32.GetAncestor.restype = wintypes.HWND
-        hwnd = user32.GetAncestor(root.winfo_id(), 2) or root.winfo_id()
-        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND, ctypes.c_int,
-                                      ctypes.c_int, ctypes.c_int, ctypes.c_int, wintypes.UINT]
-        # HWND_TOPMOST, SWP_NOACTIVATE | SWP_SHOWWINDOW
-        user32.SetWindowPos(hwnd, wintypes.HWND(-1), x, y, width, height, 0x0010 | 0x0040)
-    except Exception:
-        root.lift()
-
-
-def show_warning(session, deadline):
-    import tkinter as tk
-    session = str(uuid.UUID(session))
-    ready = STATE / ("warning-" + session + ".json")
-    bounds = active_monitor()
+def main():
+    session, deadline, kind, until, voice = sys.argv[1:]
+    deadline, until = float(deadline), float(until)
+    title, message, color = MESSAGES[kind]
+    store = Store()
     root = tk.Tk()
-    root.withdraw()
-    root.title("Kids Screen Time Warning")
     root.overrideredirect(True)
     root.attributes("-topmost", True)
-    root.configure(bg="#101010")
-    left, top, right, bottom = bounds or (0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
-    width = max(300, min(850, int((right-left)*0.88)))
-    height = 148
-    x, y = left + ((right-left-width)//2), top + ((bottom-top-height)//2)
-    root.geometry(f"{width}x{height}+0+0")
-    canvas = tk.Canvas(root, width=width, height=height, bg="#101010", highlightthickness=0)
-    canvas.pack(fill="both", expand=True)
-    # Red rounded banner, matching the supplied example.
-    d = 2
-    r = 18
-    points = [d+r,d,width-d-r,d,width-d,d,width-d,d+r,width-d,height-d-r,
-              width-d,height-d,width-d-r,height-d,d+r,height-d,d,height-d,
-              d,height-d-r,d,d+r,d,d,d+r,d]
-    canvas.create_polygon(points, smooth=True, splinesteps=36, fill="#AD1919",
-                          outline="#D14C42", width=1)
-    canvas.create_text(width/2, 29, text="⚠  KIDS SCREEN TIME WARNING",
-                       fill="#FFF5F5", font=("Segoe UI", 13, "bold"))
-    canvas.create_text(width/2, 68, text="Video changed. Computer will hibernate in",
-                       fill="#FFFFFF", font=("Segoe UI", 15), width=width-24)
-    countdown = canvas.create_text(width/2, 112, text="", fill="#FFFFFF",
-                                   font=("Segoe UI", 25, "bold"))
-    last_ready = 0.0
-    root.deiconify()
-    root.update_idletasks()
-    pin_window(root, x, y, width, height)
-
-    def tick():
-        nonlocal last_ready
-        now = datetime.now(timezone.utc)
-        seconds = remaining_seconds(deadline, now)
-        state = read_json(STATE / "state.json")
-        # Cancel or replace the session -> close this overlay.
-        if not seconds or not (STATE / "state.json").exists() or (
-            state and (state.get("session") != session or state.get("mode") != "noswitch")
-        ):
-            root.destroy()
-            return
-        canvas.itemconfigure(countdown, text=f"{seconds} {'second' if seconds == 1 else 'seconds'}")
-        if time.monotonic() - last_ready >= 1:
-            try:
-                ready.write_text(json.dumps({"session": session, "timestamp": now.isoformat()}),
-                                 encoding="utf-8")
-            except OSError:
-                pass
-            last_ready = time.monotonic()
-            pin_window(root, x, y, width, height)
-        root.after(100, tick)
-
-    try:
-        tick()
-        root.mainloop()
-    finally:
+    root.configure(bg=color)
+    width = min(850, int(root.winfo_screenwidth()*.85))
+    height = 160 if kind != "health" else 120
+    root.geometry(f"{width}x{height}+{(root.winfo_screenwidth()-width)//2}+{(root.winfo_screenheight()-height)//2}")
+    tk.Label(root, text="⚠  "+title, bg=color, fg="white", font=("Segoe UI",16,"bold")).pack(pady=(13,7))
+    tk.Label(root, text=message, bg=color, fg="white", font=("Segoe UI",14), wraplength=width-35).pack()
+    counter = tk.Label(root,bg=color,fg="white",font=("Segoe UI",25,"bold"))
+    if kind != "health": counter.pack(pady=(4,0))
+    audio = None
+    try: audio = speak(voice, kind)
+    except OSError as exc: log(f"Voice unavailable: {exc}")
+    def update():
         try:
-            ready.unlink(missing_ok=True)
-        except OSError:
-            pass
-
+            now = time.time()
+            with store.lock(timeout=1):
+                current = store.read()["session"]
+            if now >= until or not current or current["id"] != session or abs(current["deadline"]-deadline) > .01:
+                root.destroy(); return
+            counter.configure(text=f"{max(0,math.ceil(deadline-now))} seconds")
+            if kind == "violation":
+                write_json(STATE_DIR / "warning-ready.json", {"session":session,"deadline":deadline,"seen":now})
+            root.lift()
+            root.after(500, update)
+        except Exception:
+            root.destroy()
+    root.after(0, update)
+    try: root.mainloop()
+    finally:
+        if audio and audio.poll() is None:
+            audio.terminate()
 
 if __name__ == "__main__":
-    try:
-        show_warning(sys.argv[1], parse_deadline(sys.argv[2]))
-    except Exception as exc:
-        # The browser warning remains available when Tkinter is unavailable.
-        log("Native red warning unavailable: " + str(exc))
-        raise SystemExit(1)
+    try: main()
+    except Exception as exc: log(f"Native warning failed: {exc}")

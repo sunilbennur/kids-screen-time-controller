@@ -15,8 +15,27 @@ function videoId(raw) {
   } catch { return null; }
 }
 
+// Session-scoped, top-level HTTP(S) navigation only. Leave subresources alone.
+const RULE_IDS = [476321, 476322];
+let currentRules = null;
+async function applyAllowlist(domains) {
+  const next = JSON.stringify(domains);
+  if (next === currentRules) return;
+  const rules = domains.length ? [
+    {id: RULE_IDS[0], priority: 1, action: {type: 'block'},
+     condition: {regexFilter: '^https?://', resourceTypes: ['main_frame']}},
+    {id: RULE_IDS[1], priority: 2, action: {type: 'allow'},
+     condition: {requestDomains: domains, resourceTypes: ['main_frame']}}
+  ] : [];
+  await chrome.declarativeNetRequest.updateSessionRules({removeRuleIds: RULE_IDS, addRules: rules});
+  currentRules = next;
+}
 let chain = Promise.resolve();
+let pending = 0;
 function observe(eventId = null) {
+  if (pending >= 8 || (!eventId && pending > 0)) return;
+  pending++;
+  const eventAt = Date.now() / 1000;
   chain = chain.catch(() => {}).then(async () => {
     try {
       const [tab] = await chrome.tabs.query({active: true, lastFocusedWindow: true});
@@ -24,11 +43,12 @@ function observe(eventId = null) {
       const response = await fetch(endpoint, {
         method: 'POST',
         headers: {'Content-Type': 'application/json', 'X-Kids-Token': BRIDGE_TOKEN},
-        body: JSON.stringify({active, event: eventId}),
-        signal: AbortSignal.timeout(15000)
+        body: JSON.stringify({active, event: eventId, observedAt: Date.now()/1000, eventAt}),
+        signal: AbortSignal.timeout(5000)
       });
       if (!response.ok) throw new Error('Bridge request failed');
       const data = await response.json();
+      await applyAllowlist(Array.isArray(data.allowlist) ? data.allowlist : []);
       const badge = data.mode === 'violation' ? '!' : data.mode === 'armed' ? 'ON' : data.mode === 'waiting' ? 'WAIT' : '';
       await chrome.action.setBadgeText({text: badge});
       await chrome.action.setBadgeBackgroundColor({color: data.mode === 'violation' ? '#B91C1C' : '#087E56'});
@@ -42,10 +62,11 @@ function observe(eventId = null) {
         }).catch(() => {});
       }
     } catch {
+      await applyAllowlist([]).catch(() => {});
       await chrome.action.setBadgeText({text: ''});
       await chrome.action.setTitle({title: 'Kids No Switch: local timer offline'});
     }
-  });
+  }).finally(() => { pending--; });
 }
 chrome.tabs.onUpdated.addListener((tabId, change) => {
   if (change.url) {
