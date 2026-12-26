@@ -10,6 +10,8 @@ import os
 from pathlib import Path
 import re
 import secrets
+import socket
+from http.server import ThreadingHTTPServer
 import subprocess
 import sys
 import time
@@ -18,7 +20,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parent
 STATE_DIR = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "KidsScreenTime"
-VERSION = "2.1.0-preview"
+VERSION = "2.1.1-preview"
 FROZEN = bool(getattr(sys, "frozen", False))
 PORTABLE_MODE = FROZEN
 PORTABLE_HOME = STATE_DIR / "portable"
@@ -110,8 +112,8 @@ class Store:
         self.root.mkdir(parents=True, exist_ok=True)
 
     @contextlib.contextmanager
-    def lock(self, timeout=30):
-        lock_path = self.root / "controller.lock"
+    def lock(self, timeout=30, name="controller.lock"):
+        lock_path = self.root / name
         with lock_path.open("a+b") as lock:
             if lock.seek(0, 2) == 0:
                 lock.write(b"\0")
@@ -152,6 +154,19 @@ class Store:
 
     def save(self, data):
         write_json(self.path, data)
+
+class ExclusiveLoopbackServer(ThreadingHTTPServer):
+    """Prevent competing live listeners, especially with Winsock SO_REUSEADDR."""
+    allow_reuse_address = os.name != "nt"
+    allow_reuse_port = False
+
+    def server_bind(self):
+        if os.name == "nt":
+            # Unlike Unix, Windows SO_REUSEADDR can allow multiple active listeners
+            # on the same port. Exclusive use must be set BEFORE bind().
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
+        super().server_bind()
+
 
 class WindowsScheduler:
     def execute(self, action, deadline=None):
@@ -474,6 +489,11 @@ def log(message):
     except OSError:
         pass
 
+def worker_log_path(script):
+    if script not in WORKER_ROLES:
+        raise ControlError("Unknown background worker")
+    return STATE_DIR / ("worker-" + WORKER_ROLES[script] + ".log")
+
 def launch(script, *args):
     if script not in WORKER_ROLES:
         raise ControlError("Unknown background worker")
@@ -489,6 +509,16 @@ def launch(script, *args):
         command = [sys.executable, str(ROOT / script), *map(str, args)]
         env = None
         cwd = str(ROOT)
-    return subprocess.Popen(command, cwd=cwd, env=env,
-        stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    # Keep bootloader/import failures as well as application diagnostics. Never pass
+    # credentials on the command line or print them into this log.
+    path = worker_log_path(script)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("ab") as output:
+        output.write((dt.datetime.now().isoformat(timespec="seconds") +
+                      " starting " + WORKER_ROLES[script] + " " + VERSION + "\n").encode("utf-8"))
+        output.flush()
+        process = subprocess.Popen(command, cwd=cwd, env=env,
+            stdin=subprocess.DEVNULL, stdout=output, stderr=subprocess.STDOUT,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    log(f"Started {WORKER_ROLES[script]} worker PID {process.pid}")
+    return process

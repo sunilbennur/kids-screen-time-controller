@@ -3,6 +3,7 @@ import datetime as dt
 import getpass
 import json
 import re
+import socket
 import sys
 import time
 import urllib.request
@@ -38,6 +39,8 @@ kids d                            kids dashboard start        Start private dash
 kids d x                          kids dashboard stop         Stop private dashboard
 kids t                            kids tray                   Launch optional tray
 kids b start                      kids bridge start          Start monitor without a timer
+kids b s                          kids bridge status         Check monitor health
+kids diag                         kids doctor                Diagnose bridge startup
 kids b x                          kids bridge stop            Stop monitor (timer stays)
 kids ?                            kids help                   Show this help
 
@@ -50,14 +53,14 @@ COMMAND_ALIASES = {
     "lg": "log", "history": "log", "l": "limit", "v": "voice",
     "w": "warnings", "p": "pin", "a": "allow", "allowlist": "allow",
     "d": "dashboard", "t": "tray", "b": "bridge",
-    "e": "extend", "r": "reduce",
+    "e": "extend", "r": "reduce", "diag": "doctor",
     "?": "help", "-h": "help", "--help": "help", "/?": "help",
 }
 SUBCOMMAND_ALIASES = {
     "allow": {"ls": "list", "rm": "remove"},
     "pin": {"s": "set"},
     "dashboard": {"pw": "password", "x": "stop"},
-    "bridge": {"x": "stop"},
+    "bridge": {"x": "stop", "s": "status"},
 }
 NO_SWITCH_ALIASES = {"no", "noswitch", "no-switch", "no switch", "--no-switch", "0"}
 
@@ -100,30 +103,80 @@ def request_local(port, path, method="GET"):
     with opener.open(request, timeout=1.5) as response:
         return json.load(response)
 
-def ensure_bridge():
+def bridge_probe():
+    """Check authenticated health; distinguish a free port from a conflicting service."""
     try:
         health = request_local(PORT, "/health")
-        if health.get("version") == VERSION:
-            return
-        raise ControlError("An older bridge is running. Stop it before upgrading.")
     except ControlError:
         raise
     except urllib.error.HTTPError as exc:
-        if exc.code == 403:
-            raise ControlError("Another bridge is using port 47632 with a different token. Stop the old installation's bridge first.") from exc
-    except Exception:
-        pass
-    config()
-    launch("bridge.py")
-    # One-file executables need time to extract a new independent worker.
-    for _ in range(100 if core.PORTABLE_MODE else 15):
-        time.sleep(.2)
+        if exc.code in (401, 403):
+            return "conflict", "Port 47632 is occupied by a bridge with a different token. Stop the old installation using its own kids.bat bridge stop, or restart Windows."
+        return "conflict", f"Port 47632 returned HTTP {exc.code}; an older bridge or another service may be running. Stop the old bridge or restart Windows."
+    except (OSError, ValueError):
         try:
-            if request_local(PORT, "/health").get("version") == VERSION:
-                return
-        except Exception:
-            pass
-    raise ControlError("Bridge failed to start. Check the port and bridge.log; stop an older bridge first.")
+            with socket.create_connection(("127.0.0.1", PORT), timeout=.5):
+                pass
+        except OSError:
+            return "offline", "No bridge is responding on port 47632."
+        return "conflict", "Port 47632 accepts connections but did not return valid bridge health. Check the process using that port before starting another bridge."
+    if isinstance(health, dict) and health.get("version") == VERSION:
+        return "ready", f"Bridge connected ({VERSION})."
+    if isinstance(health, dict) and isinstance(health.get("version"), str):
+        return "conflict", "A different bridge version is running. Stop it using its existing installation, or restart Windows."
+    return "conflict", "An incompatible service is answering on port 47632."
+
+def bridge_diagnostics():
+    print("Version:", VERSION)
+    print("Mode:", "portable" if core.PORTABLE_MODE else "scripts")
+    print("Configuration folder:", core.PORTABLE_HOME if core.PORTABLE_MODE else core.ROOT)
+    print("Bridge: 127.0.0.1:47632")
+    try:
+        status, detail = bridge_probe()
+        print(status.upper() + ":", detail)
+    except (ControlError, OSError, ValueError) as exc:
+        print("CONFIGURATION ERROR:", exc)
+    print("Bridge log:", core.STATE_DIR / "bridge.log")
+    print("Worker output:", core.worker_log_path("bridge.py"))
+    print("Diagnostics do not start or cancel a timer.")
+    return 0
+
+def ensure_bridge():
+    # Serialize check/launch/wait across CLI, console and tray invocations.
+    # This is separate from the state and bridge-lifetime locks.
+    with core.Store().lock(timeout=50, name="bridge-start.lock"):
+        return _ensure_bridge_locked()
+
+def _ensure_bridge_locked():
+    status, detail = bridge_probe()
+    if status == "ready":
+        return
+    if status == "conflict":
+        raise ControlError(detail)
+    # Do not register a timer until the authenticated monitor is reachable.
+    if core.PORTABLE_MODE:
+        print("Starting background monitor (first start may take up to 45 seconds)...")
+    try:
+        process = launch("bridge.py")
+    except OSError as exc:
+        core.log(f"Bridge process launch failed: {type(exc).__name__}: {exc}")
+        raise ControlError(f"Could not launch bridge process: {exc}. Run kids doctor.") from exc
+    end = time.monotonic() + (45 if core.PORTABLE_MODE else 6)
+    while time.monotonic() < end:
+        time.sleep(.25)
+        status, detail = bridge_probe()
+        if status == "ready":
+            return
+        if status == "conflict":
+            raise ControlError(detail)
+        code = process.poll()
+        if code is not None:
+            error = f"Bridge worker exited with code {code}. Check {core.worker_log_path('bridge.py')} and bridge.log; run kids doctor."
+            core.log(error)
+            raise ControlError(error)
+    error = f"Bridge startup timed out. Check {core.worker_log_path('bridge.py')} and bridge.log; run kids doctor. No new timer was scheduled."
+    core.log(error)
+    raise ControlError(error)
 
 def authorize(control):
     encoded = control.settings()["pin_hash"]
@@ -168,6 +221,10 @@ def main(argv=None):
         cmd = args[0]
         if cmd == "help" and len(args) == 1:
             print(HELP); return 0
+        if cmd == "doctor" and len(args) == 1:
+            return bridge_diagnostics()
+        if cmd == "bridge" and args[1:] == ["status"]:
+            return bridge_diagnostics()
         control = Controller()
         if cmd == "status" and len(args) == 1:
             print_status(control.status())

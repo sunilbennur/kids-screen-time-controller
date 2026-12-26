@@ -76,7 +76,9 @@ def worker(role, args):
             tray.main()
         return 0
     except Exception as exc:
-        core.log(f"Portable {role} worker failed: {exc}")
+        message = f"Portable {role} worker failed: {type(exc).__name__}: {exc}"
+        core.log(message)
+        print(message, file=sys.stderr, flush=True)
         return 1
 
 def self_test():

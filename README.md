@@ -1,6 +1,6 @@
 # Kids Screen Time Controller
 
-**v2.1.0 portable preview** · Windows 11 · Chrome · Python 3.10+ · PowerShell
+**v2.1.1 portable preview** · Windows 11 · Chrome · Python 3.10+ · PowerShell
 
 A local-first screen-time helper for parents. Select a YouTube video, start a timer, and optionally limit video switching. The computer locks and hibernates when the timer expires. The Unhook extension complements this tool by hiding distracting recommendations.
 
@@ -202,6 +202,8 @@ For no switching, `kids 20 no`, `kids 20 noswitch`, `kids 20 no-switch`, `kids 2
 | `kids d x` | `kids dashboard stop` | Stop dashboard |
 | `kids t` | `kids tray` | Launch optional tray utility |
 | `kids b start` | `kids bridge start` | Start background monitoring without a timer |
+| `kids b s` | `kids bridge status` | Check authenticated bridge health |
+| `kids diag` | `kids doctor` | Diagnose configuration and bridge startup without changing timer |
 | `kids b x` | `kids bridge stop` | Stop background monitoring (task remains scheduled) |
 | `kids ?` | `kids help` | Command reference |
 
@@ -357,6 +359,29 @@ node --check extension\heartbeat.js
 Development verification covers Python logic, authenticated HTTP routes and JS syntax checks. Actual Windows task scheduling, speech voices, Chrome DNR enforcement, fullscreen/monitor placement, tray and Tailscale must be validated on the target PC.
 
 ## Troubleshooting
+
+### Portable bridge fails to start
+
+If a timer reports a bridge startup error, the controller deliberately does not create a new timer until its authenticated monitor is ready. The Chrome extension itself is not required to start a normal bridge. In the portable console run:
+
+```text
+kids> diag
+kids> b start
+kids> b s
+```
+
+`READY` means the authenticated monitor is connected. `OFFLINE` means it is not running. `CONFLICT` means another service, an older bridge, or a bridge with a different token is replying on port 47632. Do not kill an unknown process. If you still have the old v2 script installation, exit its tray, stop its optional dashboard, and use its own `C:\Scripts\kids.bat bridge stop` in CMD (it has the matching token). If you are migrating from v1.2.2 or cannot identify the old process, save your work and restart Windows. Keep only one copy of the extension enabled. For a portable patch upgrade, cancel any old timer, stop its bridge/dashboard/tray, close the console, then replace kids.exe; the portable token and extracted extension folder stay the same.
+
+In a separate CMD window (not the kids> prompt), inspect the listener and logs:
+
+```cmd
+netstat -ano | findstr ":47632"
+type "%LOCALAPPDATA%\KidsScreenTime\bridge.log"
+type "%LOCALAPPDATA%\KidsScreenTime\worker-bridge.log"
+```
+
+To identify a listening PID, use `tasklist /FI "PID eq 1234"` with the actual PID from netstat; do not terminate unfamiliar processes. A worker exit code, access-denied error, or a port binding error helps narrow the cause. Multiple LISTENING PIDs for 127.0.0.1:47632 indicate competing bridge instances from older builds. Save work and restart Windows to clear them before running the patched executable; TIME_WAIT entries with PID 0 are normal and do not need to be killed. The v2.1.1 fix uses Windows exclusive socket binding, an instance-lifetime lock, and a launch lock to prevent competing listeners. The portable app waits up to 45 seconds for the worker and captures bootloader/import output in worker-bridge.log. On Windows an exclusive socket may temporarily remain unavailable after a stop; ordinarily use kids cancel instead of stopping the bridge, and if a restart reports an address-in-use error wait and retry or restart Windows. If a Windows security product blocks execution, review the security notification and verify the trusted artifact rather than disabling protections. Extract the ZIP before double-clicking kids.exe. The diagnostic log paths are shown by `kids doctor`; redact personal paths and never share bridge_config.json or extension/config.js tokens.
+
 
 - **PowerShell policy error:** use `kids.bat s` from PowerShell or `kids s` from CMD. Review local scripts before running.
 - **Bridge failed to start:** run setup again if token/config is missing. Restart Windows after upgrading from v1.2.2. Check the log with `Get-Content "$env:LOCALAPPDATA\KidsScreenTime\bridge.log" -Tail 30` in PowerShell. Don't terminate unknown processes if a port is occupied.

@@ -9,7 +9,7 @@ on:
       - 'requirements-build.txt'
       - '.github/workflows/portable-build.yml'
   push:
-    branches: [main, feature/portable-executable]
+    branches: [main, feature/portable-executable, feature/bridge-startup-fix]
     tags: ['v2.1.*']
     paths:
       - '**.py'
