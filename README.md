@@ -1,541 +1,277 @@
 # Kids Screen Time Controller
 
-**Stable version: v1.2.2** | Windows 11 | Google Chrome | PowerShell | Python 3
+**v2.0.0 preview** · Windows 11 · Chrome · Python 3.10+ · PowerShell
 
-A lightweight, local-first screen-time controller for Windows. Parents can start a timed session from Command Prompt or PowerShell, automatically lock and hibernate the computer when the time expires, and optionally monitor a selected YouTube video to discourage switching between videos.
+A local-first screen-time helper for parents. Select a YouTube video, start a timer, and optionally limit video switching. The computer locks and hibernates when the timer expires. The Unhook extension complements this tool by hiding distracting recommendations.
 
-The controller works alongside the Unhook browser extension. Unhook hides distracting YouTube recommendations; Kids No Switch detects a different video and shortens the active session. No subscription or cloud server is required.
+> **Preview, not a production release.** The stable v1.2.2 remains on [main](https://github.com/sunilbennur/kids-screen-time-controller/tree/main) until the preview is tested on Windows. The program is intended for supervised use on your own devices, not as a tamper-proof parental-control system.
 
-> This is a convenience tool for supervised screen time, **not a tamper-proof parental-control or content-filtering system**. Use it on your own devices and with appropriate parental consent. Test it on your Windows computer before relying on it.
+## What's new
 
-## Table of contents
+| Feature | Behaviour |
+|---|---|
+| Advance warnings | Center-screen reminders as the timer reaches five minutes, one minute and ten seconds. Final countdown remains visible until the deadline. |
+| Voice reminders | Optional English or Kannada speech through installed Windows System.Speech voices. Kannada falls back to English if no accessible Kannada voice is installed. |
+| Video switch allowance | Permit zero, one, two or more observed changes before the one-minute hibernation penalty. |
+| Daily budget | Limit total elapsed timer minutes per local calendar day. Off by default. |
+| Usage history | Seven-day totals and the latest 15 completed sessions, without video titles or browsing history. |
+| Parent PIN | Optional 6–12 digit PIN prompts for local timer/settings changes. Off by default. |
+| Website allowlist | Optional Chrome top-level HTTP(S) navigation restriction while a timer is active. |
+| Extension health | Status shows heartbeat connection; a missing heartbeat generates a warning during monitored sessions. |
+| Tray utility | Optional Windows system tray menu for timer control. |
+| Mobile dashboard | Optional password-protected loopback dashboard; private phone access via Tailscale Serve. |
 
-- [Features](#features)
-- [Quick start](#quick-start)
-- [Requirements](#requirements)
-- [Installation](#installation)
-- [Command reference](#command-reference)
-- [How No-Switch Mode works](#how-no-switch-mode-works)
-- [Architecture](#architecture)
-- [Project structure](#project-structure)
-- [Configuration and local data](#configuration-and-local-data)
-- [Security and privacy](#security-and-privacy)
-- [Testing and validation](#testing-and-validation)
-- [Troubleshooting](#troubleshooting)
-- [Upgrading and uninstalling](#upgrading-and-uninstalling)
-- [Limitations](#limitations)
-- [Roadmap](#roadmap)
-- [Release history](#release-history)
-- [Contributing](#contributing)
+The original commands still work. Starting a timer replaces the previous timer. No additional script must be run by hand during ordinary use.
 
-## Features
+## Requirements
 
-| Feature | Description |
-| --- | --- |
-| Timed screen time | Choose a duration from 1 to 1,440 minutes; default is 30 minutes. |
-| Background scheduling | Windows Task Scheduler manages hibernation independently of the CMD window. |
-| Replace timer | A new command replaces the existing named scheduled task and starts a fresh session. |
-| Cancel and status | Check the deadline, remaining minutes and monitoring state; cancel at any time. |
-| No-Switch Mode | Captures the first observed active YouTube video and detects a different video ID in the monitored Chrome profile. |
-| Violation countdown | Shortens the deadline to the earlier of the existing deadline or one minute after detection. |
-| Fullscreen warning | A red, non-modal countdown banner at the centre of the screen, with a Chrome-page fallback. |
-| Lock and hibernate | Locks the Windows session, then hibernates the computer using Windows' built-in command. |
-| Local-only monitoring | The Python bridge listens on loopback and uses a locally generated token. |
-| No third-party Python dependencies | Uses the Python standard library; Tkinter provides the native warning. |
+- Windows 11 (including Home) with Hibernate enabled and supported; `powercfg /a` should list Hibernate.
+- Python 3.10+ with Tkinter; check `python --version` and `python -m tkinter`.
+- Google Chrome with Developer mode for loading an unpacked extension. The extension is not distributed through the Chrome Web Store.
+- Windows PowerShell and permission to register the interactive user's scheduled task.
+- Optional: Unhook, Tailscale on the parent phone and PC, and Python tray packages.
 
-## Quick start
+## Upgrade from v1.2.2
 
-After setting up the files, PATH and extension, start a YouTube video, then run:
+1. With your existing installation, run `kids c`. Confirm the timer is inactive.
+2. Back up the entire existing `C:\Scripts` project folder, including its configuration and extension folder.
+3. Download the [preview branch](https://github.com/sunilbennur/kids-screen-time-controller/tree/feature/screen-time-improvements) using **Code → Download ZIP**, or clone into a separate staging directory:
+
+   ```cmd
+   git clone -b feature/screen-time-improvements https://github.com/sunilbennur/kids-screen-time-controller.git
+   ```
+
+4. Copy its project files into your existing `C:\Scripts` folder (retain the original folder path for the Chrome extension). Keep `bridge_config.json`; never commit or share it.
+5. From CMD, run `C:\Scripts\setup.bat`. This preserves the existing token, updates the Python executable path and writes `extension\config.js`.
+6. **Restart Windows** to stop the old v1.2.2 background bridge. Do not start the new timer until after restarting.
+7. Open `chrome://extensions`, reload Kids No Switch, accept the new declarative network request permission if prompted, and check that version **2.0.0** appears. Refresh all already-open YouTube tabs. Keep Unhook enabled.
+8. Run `kids help` and `kids s`. Perform the adult-only test below before using the preview with children.
+
+The new version stores its own schema-2 state in `%LOCALAPPDATA%\KidsScreenTime\controller.json`. Old v1 timers/history are not migrated; cancel the old timer first. No new package dependencies are needed for normal use.
+
+## First-time installation
+
+Extract the repository into `C:\Scripts` with the extension and tests directories intact. Open CMD:
+
+```cmd
+C:\Scripts\setup.bat
+powercfg /a
+```
+
+If Hibernate is supported but disabled, use an elevated CMD to run `powercfg /hibernate on`. Configure Windows sign-in options to require a password or PIN when the PC wakes. Test this explicitly; the controller does not change Windows password settings.
+
+Add `C:\Scripts` to your **user Path**: Start → Edit environment variables for your account → Path → Edit → New → enter `C:\Scripts` → OK. Open a new CMD.
+
+In `chrome://extensions`, turn on Developer mode, choose Load unpacked, and select `C:\Scripts\extension`. Reload YouTube. For PowerShell, `kids.bat` is the recommended explicit command if your policy blocks unsigned `kids.ps1`. Do not weaken machine-wide PowerShell execution policy; the batch file runs a process-scoped invocation.
+
+## Daily usage
+
+Start the selected YouTube video, then:
 
 ```cmd
 kids 20 no
 kids s
 ```
 
-Wait until the status reports `No-switch: ARMED` and confirm the video ID is the intended video. The session will hibernate the computer after 20 minutes, or sooner if a different video is detected.
+Wait until the video monitor says **ARMED** and confirms the intended video ID. A first active YouTube video is captured as baseline, not a video selected earlier in another tab. You can close CMD afterward.
 
-For a normal timer with no video monitoring:
+If the child switches to another observed YouTube video, a centered red countdown appears (typically 60 seconds). The deadline becomes the earlier of the initial deadline and one minute after detection. If a video change occurs with 15 seconds remaining, the timer stays at 15 seconds. The Windows task remains independently scheduled.
 
-```cmd
-kids 30
-```
+## Commands
 
-To cancel:
+| Command | Description |
+|---|---|
+| `kids` | Normal 30-minute session |
+| `kids 20` | Normal 20-minute session |
+| `kids 20 no` | No video switches; `noswitch` or `0` are aliases |
+| `kids 30 2` | 30 minutes, two observed video changes permitted |
+| `kids s` / `kids status` | Status, remaining minutes, deadline, monitor, daily usage, extension health |
+| `kids c` / `kids cancel` | Cancel the active timer |
+| `kids +10` | Add ten minutes (subject to daily limit) |
+| `kids -5` | Subtract five minutes |
+| `kids h` | Schedule lock and hibernate in roughly five seconds |
+| `kids limit 60` | Set daily budget to 60 elapsed session minutes |
+| `kids limit off` | Disable daily budget |
+| `kids log` | Print the last seven daily totals and recent sessions |
+| `kids voice en` | Enable English spoken reminders |
+| `kids voice kn` | Prefer Kannada spoken reminders |
+| `kids voice off` | Disable speech |
+| `kids warnings on` / `off` | Toggle ordinary advance warnings (not violation warnings) |
+| `kids pin set` / `off` | Configure or disable parent PIN; prompted without echo |
+| `kids allow list` | Show allowed domains |
+| `kids allow add example.com` | Approve a domain and its subdomains |
+| `kids allow remove example.com` | Remove an approved domain |
+| `kids allow on` / `off` | Toggle active-session website rules |
+| `kids dashboard password` | Set separate dashboard passphrase |
+| `kids dashboard` | Start private dashboard |
+| `kids dashboard stop` | Stop dashboard |
+| `kids tray` | Launch optional tray utility |
+| `kids bridge stop` | Stop background monitoring (task remains scheduled) |
+| `kids help` | Command reference |
 
-```cmd
-kids c
-```
+Timer duration: 1–1440 minutes; allowed changes: 0–100. A reduction that would reach zero uses a short grace period for Task Scheduler. A video-switch penalty cannot be extended; cancel or start a fresh session as parent. Commands in PowerShell can use `kids.bat` in place of `kids`.
 
-## Requirements
-
-| Component | Requirement |
-| --- | --- |
-| Operating system | Windows 11 with hibernation supported and enabled. The initial working installation used Windows 11 Home; Assigned Access/Kiosk Mode is not required. Other Windows editions need independent testing. |
-| Shell | Command Prompt and Windows PowerShell 5.1 available as `powershell.exe`. PowerShell users can explicitly execute `kids.bat`. |
-| Python | Python 3.10 or newer recommended, available as `python`; standard-library Tkinter recommended for native warnings. |
-| Browser | Google Chrome with support for Manifest V3 extensions and Developer mode. |
-| Optional extension | [Unhook](https://chromewebstore.google.com/detail/unhook-remove-youtube-rec/khncfooichmfjbepaaaebmommgaepoid) to hide suggested videos, Shorts and related distractions. |
-| Permissions | Permission to create and replace the current user's scheduled task, lock the workstation and hibernate. |
-| Windows sign-in | A password/PIN and sign-in protection after resume. Do not share the parent's credentials with the child. |
-
-Run these checks first:
-
-```cmd
-python --version
-powercfg /a
-```
-
-The power-state output should list **Hibernate** as available. This controller uses hibernation rather than Modern Standby because it suspends audio and video playback while preserving the Windows session.
-
-To check the native warning GUI, run `python -m tkinter` and close the test window. If Tkinter is unavailable, the Chrome warning is the fallback.
-
-## Installation
-
-### 1. Obtain the project
-
-Download a ZIP of the repository or clone it using Git:
-
-```powershell
-git clone https://github.com/sunilbennur/kids-screen-time-controller.git C:\Scripts\kids-source
-```
-
-Use the **contents** of the source folder for the following steps, not an extra nested folder. The recommended installation path is `C:\Scripts`.
-
-If an older Kids Screen Time Controller installation is present, run `kids c` and back up its files before replacing them.
-
-### 2. Copy the required files
-
-Create the destination if it does not exist:
-
-```powershell
-New-Item -ItemType Directory -Path 'C:\Scripts' -Force
-```
-
-If you downloaded the repository as a ZIP, extract it to a temporary folder, then copy the repository contents into `C:\Scripts` so that `kids.bat`, `kids.ps1`, and the `extension` folder are directly inside it. If you cloned into the example `kids-source` directory, copy the source files from that folder instead. Do not copy `.git` or generated files from another computer.
-
-### 3. Generate local configuration
-
-Run once:
+### Daily limit and history
 
 ```cmd
-C:\Scripts\setup.bat
+kids limit 60
+kids 20 no
+kids log
 ```
 
-The setup creates:
+If 50 minutes have already elapsed on timers today, a requested 20-minute session is clamped to the remaining 10 minutes. A start is rejected when insufficient budget remains. Changing the limit can shorten an active session; with a limit enabled, sessions cannot exceed local midnight. Use `kids limit off` to disable the cap. A cancelled or replaced session counts only its elapsed time.
 
-- `C:\Scripts\bridge_config.json`: the local Python executable path and a randomly generated bridge token.
-- `C:\Scripts\extension\config.js`: the matching token used by the Chrome extension.
+This is **wall-clock scheduled session usage**, not actual YouTube playback or Windows activity. Pausing video, leaving the computer idle, closing Chrome or sleeping during an active interval does not stop the accounting clock. The history retains approximately 365 days when sessions are finalized, with no video IDs in completed session records. An expired timer is finalized into history when a timer is replaced/cancelled; the daily total includes the elapsed current record.
 
-These files are intentionally excluded from Git. Do not copy them into a shared repository.
+### Video changes and warnings
 
-### 4. Add the command to PATH
+The extension recognizes standard YouTube watch, Shorts, live, embed and youtu.be video ID URLs. Viewed/observed changes are counted, not raw clicks. Repeated reports of the same video are deduplicated. Returning to an earlier video can count again; new background video navigation may count. The monitor is not intended to permit arbitrary browsing while strictly distinguishing every playback transition.
 
-Open **Windows + R**, enter `sysdm.cpl`, choose **Advanced → Environment Variables**, edit your **user Path**, and add:
+A Tkinter overlay appears centered on the primary monitor, with red countdown on violation and a YouTube page fallback when the native overlay cannot report readiness. Ordinary reminders are brief at the five- and one-minute thresholds and continuous during the last ten seconds. A short session may start inside a threshold. A switch violation continues its countdown regardless of the normal warning setting. Voice is optional, and uses only accessible installed Windows desktop speech voices (SAPI/System.Speech); some modern Windows voices are not exposed through this API. Check spoken language on your PC.
 
-```text
-C:\Scripts
-```
-
-Do not replace or delete any existing PATH entries. Close and reopen the terminal, then verify:
+### PIN and approved websites
 
 ```cmd
-where kids
+kids pin set
+kids allow add khanacademy.org
+kids allow list
+kids allow on
 ```
 
-Expected result includes `C:\Scripts\kids.bat`.
+Default approved domains are youtube.com and youtu.be. When enabled and the timer is active, the extension installs Chrome session-scoped Declarative Net Request rules to block other HTTP(S) top-level navigations and allow approved domains and subdomains. It does not filter individual videos, page content, existing open page content, embedded subresources, local files, browser settings, other Chrome profiles or other browsers. Unhook remains useful. Rules are cleared when the extension observes cancellation/expiration or the local bridge becomes unavailable. Rules may remain briefly until Chrome wakes its worker; this is deliberately fail-open on loss of the bridge.
 
-### 5. Install the Chrome extension
+The local PIN is salted and hashed using PBKDF2-HMAC-SHA256, not stored as plaintext. It protects commands and tray mutations, not underlying OS files, task scheduler, or the local bridge from a user sharing the parent account. Keep a separate restricted Windows account for a stronger boundary. The dashboard uses its own passphrase, independently of the optional local PIN.
 
-1. Open `chrome://extensions`.
-2. Turn on **Developer mode**.
-3. Click **Load unpacked**.
-4. Select `C:\Scripts\extension` (the folder containing `manifest.json`).
-5. Confirm **Kids No Switch** is enabled and displays **1.2.2**.
-6. Refresh all open YouTube tabs.
+### Tray utility (optional)
 
-The extension is unpacked locally, not published to the Chrome Web Store. Install it in each Chrome profile you plan to monitor. Keep Unhook enabled if you use it.
-
-### 6. Configure sign-in protection
-
-Open Windows **Settings → Accounts → Sign-in options** and configure Windows to require sign-in when waking, where available. Test the lock screen with **Windows + L**.
-
-### 7. Test a short timer
-
-Save important work, then run:
+From the installation directory:
 
 ```cmd
-kids 1
+cd /d C:\Scripts
+python -m pip install -r requirements-tray.txt
+kids tray
 ```
 
-After approximately one minute, verify that Windows locks and hibernates. Press the power button to resume and confirm that the sign-in screen is password/PIN protected. Cancel a test with `kids c`.
+The tray menu shows remaining minutes and offers a 30-minute timer, 30-minute no-switch timer, +/- time, cancel, hibernate and exit. The parent PIN is requested for changes when enabled. Exit tray does not stop the timer. This is optional; the base controller has no external Python package dependencies. The tray does not auto-start at Windows login.
 
-## Command reference
+### Private phone dashboard (optional)
 
-All commands work through the batch entry point. The commands below are available in v1.2.2.
+1. Run `kids dashboard password`. Choose a unique 12–128 character passphrase when prompted.
+2. Run `kids dashboard`. On the PC open `http://127.0.0.1:47633` and sign in with username `parent` and the separate passphrase.
+3. To use a phone, connect both devices to your own Tailscale tailnet. On the PC run:
 
-| Command | Action |
-| --- | --- |
-| `kids` | Start a normal 30-minute timer. |
-| `kids 20` | Hibernate after 20 minutes, without monitoring videos. |
-| `kids 30 no` | Start a 30-minute session with No-Switch Mode. |
-| `kids 30 noswitch` | Long form of No-Switch Mode. |
-| `kids s` | Display current timer status and remaining minutes. |
-| `kids status` | Long form of status. |
-| `kids c` | Cancel the scheduled task and clear monitoring state. |
-| `kids cancel` | Long form of cancellation. |
+   ```cmd
+   tailscale serve --bg http://127.0.0.1:47633
+   tailscale serve status
+   ```
 
-A new duration command replaces the existing timer; it does not add time to it. For example, running `kids 15` schedules hibernation 15 minutes from now, even if the previous timer had 10 minutes remaining.
+4. Open the HTTPS URL shown by Tailscale on the phone. You may need to enable HTTPS certificates in your tailnet. Limit tailnet access to trusted parent devices/users. **Do not use Tailscale Funnel, port forwarding, public tunnels or plain HTTP on a network.**
+5. The dashboard supports status, start/replace, switch allowances, +10/−5 minutes, cancel, hibernate, daily usage and recent sessions. Refresh to update the status; it is not a continuously updating screen.
+6. When finished:
 
-### PowerShell compatibility
+   ```cmd
+   kids dashboard stop
+   tailscale serve reset
+   ```
 
-PowerShell may resolve `kids` to the PowerShell script instead of the batch file. If it reports that the script is not digitally signed, use the explicit batch entry point:
+   If the PC already hosts other Tailscale Serve endpoints, remove only this endpoint using the appropriate Serve CLI options; `reset` clears its entire Serve configuration.
 
-```powershell
-kids.bat 20 no
-kids.bat s
-kids.bat c
-```
-
-The batch file invokes a child Windows PowerShell process with a process-scoped execution-policy override; it does not change the computer-wide execution policy.
-
-If you have reviewed and trust your copy of the script, and your effective execution policy is RemoteSigned, you can unblock only this file:
-
-```powershell
-Get-ExecutionPolicy -List
-Unblock-File -LiteralPath 'C:\Scripts\kids.ps1'
-```
-
-Do not weaken a managed or organization-wide policy. If the script remains blocked, consult the device administrator.
-
-### Example status
-
-```text
-Timer ACTIVE
-Hibernate at: 12/26/2026 06:30:00 PM
-Remaining: 18.62 minutes
-No-switch: ARMED (video <selected-video-id>)
-```
-
-Status uses the scheduled task's next run time and expresses the remaining duration in minutes, with two decimal places. The warning banner displays seconds for clarity.
-
-| Monitoring state | Meaning |
-| --- | --- |
-| OFF | Normal timer; video-change monitoring is inactive. |
-| WAITING | No-Switch Mode started, but a valid active video has not yet been captured. |
-| ARMED | The selected video ID is recorded for the current session. |
-| WARNING | A different video has been detected and the hibernation deadline was shortened or is already less than a minute away. |
-
-## How No-Switch Mode works
-
-1. The parent opens the selected YouTube video.
-2. The parent runs `kids 20 no`. A new scheduled task and a session identifier are created.
-3. The extension reports the active YouTube video ID to the local bridge.
-4. The first valid observed active video ID becomes the baseline. The parent confirms the correct ID with `kids s` before handing over the device.
-5. Subsequent events are compared with that baseline. Changes to the video ID in the monitored profile can trigger a violation even if another tab was opened.
-6. On the first detected violation, the task deadline becomes the earlier of the existing deadline and the current time plus 60 seconds.
-7. The red warning is shown with a live countdown to that deadline. Repeated detections cannot extend the deadline.
-8. When the task executes, Windows is locked and hibernated.
-
-The extension does not intercept or block YouTube navigation. It detects a changed ID and applies the shorter screen-time deadline.
-
-### Warning example
-
-```text
--------------------------------------------
-          KIDS SCREEN TIME WARNING
-
-  Video changed. Computer will hibernate in
-
-                 59 seconds
--------------------------------------------
-```
-
-The native warning is a centred, always-on-top red Tkinter window without an OK button. A matching in-page banner is used when the native overlay is not reporting ready. The warning is tied to the session and disappears when the deadline expires or the session is cancelled or replaced; the browser fallback is refreshed through extension events and heartbeat checks.
+The dashboard is opt-in, listens on 127.0.0.1 only, uses HTTP Basic authentication, a generated CSRF form token and POST-only mutations. Use HTTPS via Tailscale Serve for remote access. Passwords are salted-hashed; no arbitrary commands or file browsing are supported. The local bridge itself must never be exposed over Tailscale or the internet. Remote operation is available only while the PC is awake/logged in and the dashboard process is running. Hibernation makes the dashboard unreachable until the PC resumes; it cannot wake the PC remotely. Re-run the dashboard after Windows restarts. See [Tailscale Serve docs](https://tailscale.com/kb/1312/serve) for platform-specific setup.
 
 ## Architecture
 
 ```mermaid
 flowchart TD
-    A["Parent: kids 20 no"] --> B["kids.bat / kids.ps1"]
-    B --> C["Windows Task Scheduler"]
-    B --> D["Local session state"]
-    B --> E["Python bridge: 127.0.0.1:47632"]
-    F["Chrome extension"] -->|"Active and changed video IDs"| E
-    E --> D
-    E --> G{"Different video ID?"}
-    G -->|"No"| F
-    G -->|"Yes"| B
-    B -->|"Earlier deadline"| C
-    E --> H["Centred warning.py overlay"]
-    E --> I["Chrome fallback warning"]
-    C --> J["Lock workstation and hibernate"]
+    A[CMD or PowerShell] --> B[Shared Python controller]
+    T[Optional tray] --> B
+    D[Optional dashboard: 47633] --> B
+    C[Chrome extension] -->|Authenticated loopback: 47632| M[Bridge and monitor]
+    M --> B
+    B --> S[Local state and history]
+    B --> W[Windows Task Scheduler]
+    M --> N[Centered warning and optional voice]
+    W --> H[Lock and hibernate]
+    P[Parent phone] -->|Private HTTPS via Tailscale Serve| D
 ```
 
-### Component responsibilities
+| File | Purpose |
+|---|---|
+| kids.bat / kids.ps1 | Command entry points |
+| controller.py / core.py | CLI, validation, shared state, timer/budget rules |
+| scheduler.ps1 | Register/replace/query/cancel the named interactive Windows task |
+| bridge.py | Token-protected loopback endpoint and warning monitor |
+| warning.py | Native Tkinter warning and optional speech |
+| dashboard.py | Private authenticated web control interface |
+| tray.py / requirements-tray.txt | Optional tray utility |
+| setup.bat / setup.py | Local token and Python setup |
+| extension/ | Chrome Manifest V3 service worker and heartbeat/fallback |
+| tests/ | Automated controller and HTTP security tests |
 
-| Component | Responsibility |
-| --- | --- |
-| `kids.bat` | Command-line entry point for CMD and PowerShell; forwards arguments. |
-| `kids.ps1` | Validates commands, manages the `KidsScreenTime` task, serializes changes with a named mutex, and writes session state. |
-| `setup.bat` / `setup.py` | Generate installation-specific configuration and the shared bridge token. |
-| `bridge.py` | Runs the local HTTP service, validates requests, establishes the video baseline, and triggers violation processing. |
-| `warning.py` | Shows the native, centred red countdown overlay based on the actual deadline; closes for cancelled or replaced sessions. |
-| `extension/manifest.json` | Manifest V3 extension metadata and targeted host permissions. |
-| `extension/background.js` | Observes relevant tab URL/activation and window-focus events; communicates with the local bridge. |
-| `extension/heartbeat.js` | Periodic YouTube-page heartbeat and browser warning fallback; stops obsolete timers after extension reloads. |
+The task is named `KidsScreenTime`. It is registered with a one-time trigger for the interactive account and invokes LockWorkStation followed by `shutdown.exe /h`. After successful scheduling, CLI may close without interrupting the Windows task. The bridge has a secondary monitoring role.
 
-### Timer execution
+## Local data and privacy
 
-A single named task, `KidsScreenTime`, is registered with a one-time trigger and the signed-in user's interactive logon context, using limited run level. Settings permit operation on battery.
+| Path | Contents |
+|---|---|
+| C:\Scripts\bridge_config.json | Local token and Python path (ignored by Git) |
+| C:\Scripts\extension\config.js | Token for local browser requests (ignored by Git) |
+| %LOCALAPPDATA%\KidsScreenTime\controller.json | Settings, salted secret hashes, session timestamps, recent video baseline/change IDs while active, usage history |
+| %LOCALAPPDATA%\KidsScreenTime\controller.lock | Cross-process synchronization |
+| %LOCALAPPDATA%\KidsScreenTime\bridge.log | Local diagnostic messages |
+| %LOCALAPPDATA%\KidsScreenTime\warning-ready.json | Short-lived native-warning readiness marker |
 
-At the scheduled time it runs the equivalent of:
+Chrome reports only recognized YouTube video IDs to the authenticated loopback bridge rather than general browser history or titles. Completed session records retain counts and times, not IDs. State is local to the current user, not a cloud service. The dashboard returns summaries rather than stored hashes or video IDs. Back up or remove state only when the timer is cancelled and background processes have stopped. Never share token, hashes or personal logs.
 
-```powershell
-rundll32.exe user32.dll,LockWorkStation
-Start-Sleep -Milliseconds 500
-shutdown.exe /h
+## Validation
+
+Automated tests (fake scheduler, NOT real hibernation):
+
+```cmd
+python -m unittest discover -s tests -v
+python -m py_compile core.py controller.py bridge.py warning.py dashboard.py tray.py setup.py
 ```
 
-Task Scheduler maintains the deadline even after CMD is closed. The task is not configured to wake an already sleeping computer or reliably recover missed execution. Hibernation preserves the session, but applications are suspended while hibernated.
+Optional Node syntax checks:
 
-### Browser communication
-
-The Python service listens only on `127.0.0.1:47632`.
-
-| Endpoint | Method | Purpose |
-| --- | --- | --- |
-| `/health` | POST | Verify the bridge is running with the correct token. |
-| `/observe` | POST | Report active and event video IDs; return monitoring state and violation countdown. |
-
-Requests require the installation-specific `X-Kids-Token` header. The bridge validates video ID format, limits request length, and uses a local session identifier to prevent outdated violation requests from replacing a new session.
-
-These endpoints are internal implementation details, not a general remote-control API.
-
-## Project structure
-
-```text
-kids-screen-time-controller/
-├── README.md
-├── README.txt
-├── .gitignore
-├── kids.bat
-├── kids.ps1
-├── setup.bat
-├── setup.py
-├── bridge.py
-├── warning.py
-└── extension/
-    ├── manifest.json
-    ├── background.js
-    └── heartbeat.js
+```cmd
+node --check extension\background.js
+node --check extension\heartbeat.js
 ```
 
-Generated after local installation:
+**Manual Windows checklist — test with an adult and save open work first:**
 
-```text
-C:\Scripts\bridge_config.json
-C:\Scripts\extension\config.js
-%LOCALAPPDATA%\KidsScreenTime\state.json
-%LOCALAPPDATA%\KidsScreenTime\baseline.json
-%LOCALAPPDATA%\KidsScreenTime\bridge.log
-%LOCALAPPDATA%\KidsScreenTime\warning-<session>.json
-```
+- [ ] Confirm `kids 3`, `kids s` and `kids c` work and scheduled task exists.
+- [ ] Start chosen video, run `kids 3 no`, verify ARMED and selected ID, change video in fullscreen. Check centered red warning, live countdown, deadline and actual hibernation.
+- [ ] Resume and verify Windows asks for password/PIN.
+- [ ] Check `kids 6` advances through reminder thresholds and `kids voice en`/ `kn` speak correctly.
+- [ ] Check `kids 5 2` counts two changes and triggers on the third.
+- [ ] Check timer replacement, +10/−5, cancellation, daily limit/history.
+- [ ] Test correct and incorrect parent PIN; test allowlist on/off in Chrome and confirm unblocked after cancellation.
+- [ ] Disable extension during a monitored timer, check disconnect warning/status after about 50 seconds; re-enable/reload and verify recovery.
+- [ ] Install optional tray support and check menu and PIN.
+- [ ] Authenticate dashboard on localhost and then via private Tailscale HTTPS; test controls and incorrect passphrase.
 
-## Configuration and local data
-
-| Setting | Current value |
-| --- | --- |
-| Default duration | 30 minutes |
-| Allowed duration | 1–1,440 whole minutes |
-| Violation grace period | At most 60 seconds |
-| Bridge host | 127.0.0.1 |
-| Bridge port | 47632 |
-| Scheduled task name | KidsScreenTime |
-| Normal status display | Minutes, two decimal places |
-| Chrome page heartbeat | Approximately two seconds when the browser permits |
-| Warning position | Horizontally and vertically centred on the active monitor |
-
-Session state, baseline and logs are stored under `%LOCALAPPDATA%\KidsScreenTime`. The state may contain YouTube video identifiers and timestamps. There is no durable daily-usage history or analytics dashboard in this version.
-
-The timer is managed in local Windows time; stored deadlines are represented in UTC for the bridge.
-
-## Security and privacy
-
-- All bridge communication stays on the local device. It must **not** be exposed to the public internet, forwarded through a router, or bound to a Tailscale network without a separate, authenticated remote-control design.
-- The token is generated per installation and is not a parent PIN. Anyone with sufficient local access may be able to read or modify the files.
-- The extension uses targeted permissions for YouTube, youtu.be and the loopback service. It sends video identifiers, not full URLs, titles or general browser history.
-- No images of children, usernames, personal setup screenshots, locally generated tokens, logs, or session files belong in the repository.
-- The batch file and bridge use process-scoped execution-policy overrides. Review scripts before running them and never change organization-wide execution policies for this project.
-- The current tool is designed for supervised use under the signed-in user's session, not for enforcing a security boundary against a determined user.
-- Use a separate standard child account and platform-supported parental controls for more robust access restrictions. The current scheduled task and Chrome installation need to be configured and tested specifically for that account.
-
-## Testing and validation
-
-Use a short session with an adult present. Save work before every hibernation test.
-
-| Test | Command or action | Expected result |
-| --- | --- | --- |
-| Normal timer | `kids 1` | Locks and hibernates after approximately one minute. |
-| Replace timer | `kids 10`, then `kids 5` | A single task remains with the new five-minute deadline. |
-| Status | `kids s` | Displays remaining minutes and expected deadline. |
-| Cancel | `kids c` | No active timer; monitoring state is cleared. |
-| Arm | Open a video; run `kids 5 no`; then `kids s` | Status changes from WAITING to ARMED. |
-| Same video | Continue watching the baseline video | Original deadline remains unchanged. |
-| Different video | Open another YouTube video | The deadline is shortened to at most one minute. |
-| New tab | Open a different video in a monitored Chrome tab | Expected violation and shortened deadline. |
-| Fullscreen | Switch a video while in fullscreen playback | Centred red countdown appears. |
-| Warning cancellation | Run `kids c` during the warning | Scheduled task removed; warning closes. |
-| Near-expiry violation | Switch when fewer than 60 seconds remain | Existing earlier deadline is not extended. |
-| Resume | Press power button after hibernation | Sign-in required if Windows is configured. |
-| Extension reload | Reload the extension, then refresh YouTube | New content script works; old heartbeat is stopped gracefully. |
-
-### Developer checks
-
-From the repository directory:
-
-```powershell
-python -m py_compile setup.py bridge.py warning.py
-python -m json.tool extension/manifest.json
-```
-
-If Node.js is installed, also check the JavaScript syntax:
-
-```powershell
-node --check extension/background.js
-node --check extension/heartbeat.js
-```
-
-These are static checks, not integration tests. The original v1.2.2 installation was reported working on Windows 11 Home; Windows-specific power, GUI and scheduling behaviour still requires testing on each target device.
+Development verification covers Python logic, authenticated HTTP routes and JS syntax checks. Actual Windows task scheduling, speech voices, Chrome DNR enforcement, fullscreen/monitor placement, tray and Tailscale must be validated on the target PC.
 
 ## Troubleshooting
 
-### `kids` is not recognized
+- **PowerShell policy error:** use `kids.bat s` from PowerShell or `kids s` from CMD. Review local scripts before running.
+- **Bridge failed to start:** run setup again if token/config is missing. Restart Windows after upgrading from v1.2.2. Check the log with `Get-Content "$env:LOCALAPPDATA\KidsScreenTime\bridge.log" -Tail 30` in PowerShell. Don't terminate unknown processes if a port is occupied.
+- **Extension waiting/disconnected:** reload the extension, refresh all YouTube tabs, use the monitored profile, and verify version 2.0.0.
+- **No hibernate:** check `powercfg /a`; inspect the `KidsScreenTime` task and verify Windows permissions and power settings. The task is not configured to wake a sleeping PC for a missed trigger.
+- **No voice:** check Windows installed desktop speech voices, volume, audio routing, and Tkinter. Kannada falls back to English if a Kannada SAPI voice is missing.
+- **No tray icon:** install optional packages using the same Python executable referenced by setup and check the hidden icons area. Inspect the diagnostic log.
+- **Daily limit prevents timer:** inspect `kids log`; usage measures elapsed timer time. `kids limit off` is a parent override.
+- **Dashboard offline:** ensure PC awake, `kids dashboard` started, passphrase set and Tailscale Serve URL correct. Do not expose the bridge.
 
-Ensure `C:\Scripts` is on the user PATH. Open a fresh CMD window and run:
+## Rollback and uninstall
 
-```cmd
-where kids
-C:\Scripts\kids.bat s
-```
+Cancel timer, stop dashboard and bridge, exit tray, and remove/reload the extension. Restore your backed-up v1.2.2 files in the original directory, then restart Windows. The v2 state can be retained for a future preview or removed after backing it up. If uninstalling entirely, remove Chrome extension and user Path entry; check the scheduled task was cancelled. Remove dashboard-specific Tailscale Serve configuration if enabled.
 
-### PowerShell reports the script is not digitally signed
+## Known limits
 
-Use `kids.bat s`, or follow the trusted-file RemoteSigned guidance in [PowerShell compatibility](#powershell-compatibility).
-
-### Chrome still displays extension version 1.0.0
-
-Verify the actual installation's manifest:
-
-```powershell
-(Get-Content 'C:\Scripts\extension\manifest.json' -Raw | ConvertFrom-Json).version
-```
-
-It should return `1.2.2`. If not, copy the correct source files directly into `C:\Scripts`, preserving the generated configuration files. Reload the extension in `chrome://extensions` and refresh **all** YouTube tabs. If Chrome is loading an old folder, remove the old extension and load `C:\Scripts\extension` again.
-
-### "Extension context invalidated"
-
-This commonly occurs when an extension is reloaded while its previous content scripts are still running in open tabs. Refresh all YouTube tabs, then clear old errors on the extension details page. v1.2.2 adds defensive cleanup for invalidated extension contexts.
-
-### No-Switch Mode reports WAITING
-
-- Confirm a YouTube video is active in the monitored Chrome profile.
-- Confirm the extension is enabled and `setup.bat` created both generated configuration files.
-- Refresh the YouTube tab, wait a few seconds, then check `kids s`.
-- Do not hand over the device until the intended video is ARMED.
-
-### Could not start the local video monitor
-
-Check Python and the generated configuration:
-
-```powershell
-python --version
-Test-Path 'C:\Scripts\bridge_config.json'
-Test-Path 'C:\Scripts\extension\config.js'
-Get-NetTCPConnection -LocalPort 47632 -ErrorAction SilentlyContinue
-```
-
-If Python moved or the generated files are missing, rerun `setup.bat`, reload the extension and restart Windows if an old bridge instance is still running. If the port is already occupied by an unrelated process, do not terminate it blindly.
-
-### Timer is shortened but there is no warning
-
-Check the live task status and the local diagnostic log:
-
-```powershell
-kids.bat s
-Get-ScheduledTaskInfo -TaskName KidsScreenTime
-Get-Content "$env:LOCALAPPDATA\KidsScreenTime\bridge.log" -Tail 30
-```
-
-Check Tkinter with `python -m tkinter`. If the native window cannot start, the extension's matching in-browser warning is the fallback. Verify that the latest extension is enabled and the active YouTube tab has been refreshed.
-
-### Scheduled Task registration returns Access Denied
-
-Confirm you are using the intended Windows account and that it has permission to manage its scheduled tasks. If appropriate on your personal device, retry in an elevated CMD under the same account. Do not bypass organizational policy.
-
-### Computer does not hibernate
-
-Verify that hibernation is available with `powercfg /a` and that the task has a future next run time. Save work before testing `shutdown /h` manually. If hibernation is not available or the computer is asleep/logged off at the deadline, the scheduled task may not execute as expected.
-
-### Password not required after resuming
-
-Check Windows sign-in settings and ensure the account has a password/PIN. Test **Windows + L** and a short hibernation session. The script cannot substitute for the operating system's authentication settings.
-
-## Upgrading and uninstalling
-
-### Upgrade
-
-1. Run `kids c` and back up your current working version.
-2. Copy new source files into `C:\Scripts`.
-3. Preserve `bridge_config.json` and `extension\config.js` unless you intend to regenerate configuration.
-4. Restart Windows after changes to the running Python bridge; extension-only changes need only an extension reload and refreshed YouTube tabs.
-5. Open `chrome://extensions`, reload Kids No Switch, and refresh all YouTube tabs.
-6. Confirm the manifest version and repeat the short test checklist.
-
-### Uninstall
-
-1. Run `kids c` to remove the scheduled task and disable monitoring.
-2. Remove Kids No Switch in `chrome://extensions`.
-3. Sign out or restart to stop the local bridge.
-4. Remove the project-specific installed files and generated configuration from `C:\Scripts`. Do not delete unrelated scripts.
-5. Optionally remove the project data directory, `%LOCALAPPDATA%\KidsScreenTime`, after deciding whether to retain diagnostic logs.
-6. Remove `C:\Scripts` from PATH only if no other scripts need that directory.
-
-## Limitations
-
-- Not a replacement for a child account, operating-system parental controls, content filtering or supervision.
-- Only monitors Chrome profiles with the extension enabled. Other browsers, incognito profiles, disabled extensions, suspended tabs, or uncommon video URL formats can bypass or delay detection.
-- A user with access to the parent Windows account may stop the bridge, disable the extension, edit state or cancel the task. Parent-PIN protection is not implemented.
-- The baseline is the first active valid video detected after starting the timer, so the parent must verify ARMED status before handing over the device.
-- Chrome alarms and heartbeats are subject to browser throttling; switching detection is not guaranteed to be instantaneous.
-- The scheduled task requires an appropriate interactive Windows session and hibernation support. Missed triggers are not guaranteed to run later.
-- The native warning is designed to display on the active monitor; fullscreen, multi-monitor and DPI behaviour should be verified on each computer.
-- No daily aggregate screen-time limit, web dashboard, voice alert, PIN-protected cancellation, remote-control service or regular-expiry warning is implemented in v1.2.2.
-
-## Roadmap
-
-These are proposed features, not current functionality.
-
-| Planned version | Proposed enhancements |
-| --- | --- |
-| v1.3 | Regular-session expiry reminders, voice alerts in English/Kannada, extend/reduce the active timer. |
-| v1.4 | Configurable video-switch limits, daily session history and optional aggregate daily limits. |
-| v2.0 | Authenticated mobile dashboard, secure remote control over an authorized private Tailscale network, and improved monitoring health checks. |
-| v2.1 | Administrative safeguards, parent authentication, and stronger integration with a standard child account. |
-
-## Release history
-
-| Version | Change |
-| --- | --- |
-| v1.0.0 | Initial background timer, local Chrome video-change monitoring and command aliases. |
-| v1.1.0 | Reliable violation-state handling and Windows/browser warning fallback; status in minutes. |
-| v1.2.0 | Replaced the modal Windows warning with a live, non-modal countdown. |
-| v1.2.1 | Centred the warning horizontally and vertically. |
-| v1.2.2 | Fixed invalidated extension-context handling after reloading; stable working baseline. |
+This tool is for supervised parental use, **not a tamper-proof OS-wide security boundary**. A user sharing the same Windows account can change files, stop processes, bypass the local PIN, disable the extension or scheduled task, use another browser/profile, and change the system clock. Disconnected browser monitoring alerts the parent locally but intentionally does not impose a separate forced hibernation penalty. Power loss, sleep, shutdown, task permission changes and missed triggers can affect enforcement. No cloud service or system-wide website filter is installed.
 
 ## Contributing
 
-Keep the stable version backed up before making changes. Use a feature branch for enhancements, review changes to task scheduling and security-sensitive code, and repeat the testing checklist on a personal Windows test device before merging.
-
-When reporting a problem, include the Windows version, Python version, extension version, command used, observed behaviour and sanitized logs. Do not include the local bridge token, personal information, or browsing history.
-
-No open-source license has been selected in this repository. Distribution and licensing can be decided by the project owner.
+Open a GitHub issue describing Windows/Python/Chrome versions, the command used, and the observed behavior. Include sanitized logs, never secrets. Before merging this preview, complete the manual Windows checklist and keep the existing CodeQL workflow unchanged.
